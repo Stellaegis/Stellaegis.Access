@@ -12,7 +12,10 @@
     <!-- The cache of decisions of a resource server apart -->
     <PackageVersion Include="Stellaegis.Caching" Version="5.0.2" />
     <!-- The demonstration tokens of the example host, samples/ only -->
-    <PackageVersion Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.15" />
+    <PackageVersion Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.16" />
+    <!-- Pinned above what the bearer pulls through Microsoft.IdentityModel.Tokens (10.0.2), which NuGet audits as vulnerable
+         (GHSA-jhxf-6qff-p2jg, NU1903). Remove once Microsoft.IdentityModel.Tokens pulls a fixed one. -->
+    <PackageVersion Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
     <!-- PostgreSQL, SQL Server -->
     <PackageVersion Include="Npgsql" Version="10.0.3" />
     <PackageVersion Include="Microsoft.Data.SqlClient" Version="7.1.2" />

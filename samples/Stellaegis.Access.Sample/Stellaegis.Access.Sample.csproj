@@ -18,6 +18,8 @@
     <PackageReference Include="Npgsql" />
     <!-- The demonstration tokens: a bearer this host mints and validates itself, in place of an issuer. -->
     <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" />
+    <!-- Not used directly: lifts the version the bearer pulls -->
+    <PackageReference Include="Microsoft.Bcl.Cryptography" />
   </ItemGroup>
 
 </Project>

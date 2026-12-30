@@ -5,7 +5,10 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased] — 6.2.0
+## [6.2.0] — 2026-12-30
+
+What a caller may do, read at once, in process or over HTTP: what the menus of an application are built from. And a
+service is at last decided as the client it is.
 
 ### Added
 
@@ -23,6 +26,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **The token of a service names a client.** `Stellaegis.Issuer` writes the client id in `sub` as in `client_id`, after
   RFC 9068, and Access read any `sub` as a person: a service holding its rights was refused with `Access.NotMember`. A
   `sub` equal to the `client_id` is now a client; a person's token, whose `client_id` is another, stays a person.
+
+### Updating from 6.1.2
+
+Take the version: a host has nothing to change, and no schema does. A service whose token was refused with
+`Access.NotMember` is now decided on the rights of its client: check that those granted are those you mean.
+
+To read the rights over HTTP, `Stellaegis.Access.Client` calls routes that the host of Access has from 6.2.0 only: update
+that host first.
 
 ## [6.1.2] — 2026-11-16
 

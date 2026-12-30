@@ -5,7 +5,7 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [7.0.0] — Unreleased
+## [7.0.0] — 2026-12-30
 
 A right belongs to an application. Several applications may share one Access and mount the same module: `documents.read`
 in invoicing is no longer `documents.read` in payroll. Runs on `Stellaegis.Primitives` 6.2.0.
@@ -28,6 +28,7 @@ in invoicing is no longer `documents.read` in payroll. Runs on `Stellaegis.Primi
   `[{ "application": …, "operation": … }]`, as those of a person are.
 - **The schema**: `application`, a column of the three tables of rights and of their keys. Script `0002_authz.sql`, on
   both engines.
+- **Npgsql 10.0.4 and Microsoft.Extensions 10.0.16.**
 
 ### Removed
 

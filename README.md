@@ -113,8 +113,8 @@ as the policies do, and answers what the decision would: `allowed` now, and `awa
 session until it proves one, which a screen offers rather than hides. On a route that reads the request context, the
 space is the compartment of the request; on a route without one, the shared space. The route asks an authenticated
 caller and no operation: whoever holds nothing gets two empty lists, never a refusal. ⚠ It is a courtesy, not the
-boundary: each route decides again. The rights are read where Access is in process; a host on
-`Stellaegis.Access.Client` does not have them.
+boundary: each route decides again. A host on
+`Stellaegis.Access.Client` reads them the same way, over HTTP, and never from its cache.
 
 Whether a client may act on a person's behalf at all is not Access's to say: it is an attribute of the client at
 the issuer, checked when the token carrying `act` is issued. Access only intersects.
@@ -231,6 +231,7 @@ Under `MapAccessDecisionEndpoints`, what a resource server apart calls, each lab
 | `POST access/users/decide` | `{ subject, compartment, operation, via?, secondFactor? }` | 204 yes; 403 with the code; 400 `Decision.Invalid` |
 | `POST access/admins/decide` | `{ subject, operation, via?, secondFactor? }` | idem |
 | `POST access/clients/decide` | `{ subject, space, operation, via? }` — `space` a compartment or `_shared` | idem |
+| `POST access/users/rights`, `access/admins/rights`, `access/clients/rights` | the same without `operation` | 200 `{ allowed, awaitingSecondFactor }`, empty when nothing is held; 400 `Decision.Invalid` |
 
 Under `MapAccessProjectionEndpoints`, what a registry in another process writes through, `grants.write` for the
 writes, `grants.read` for the reads: `PUT`/`GET access/memberships/{subject}`, `access/user-grants/{subject}/{compartment}`,

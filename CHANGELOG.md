@@ -14,6 +14,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   for the caller of a route, read as the policies read them. A host that asked the decision once per operation to
   build its menus asks once; and it no longer reads the `amr` of the token itself. No schema changes. The README,
   § *What a caller may do, before they ask*.
+- **The same reading over HTTP**: `POST access/users/rights`, `access/admins/rights` and `access/clients/rights`, under
+  `decisions.read`, beside the three decisions; `Stellaegis.Access.Client` answers `IAccessRights` through them, so that
+  a host apart from Access builds its menus as one that holds it.
 
 ## [6.1.2] — 2026-11-16
 

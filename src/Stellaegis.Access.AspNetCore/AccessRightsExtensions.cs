@@ -30,12 +30,12 @@ public static class AccessRightsExtensions
     /// app.MapGet("/api/me/operations", (HttpContext http, CancellationToken ct) => http.ReadAccessRightsAsync(ct)).RequireAuthorization();
     /// </code>
     /// </example>
-    /// <exception cref="InvalidOperationException">The host does not hold Access in process: a host that asks its decisions over HTTP has no list to read.</exception>
+    /// <exception cref="InvalidOperationException">The host holds Access neither in process nor through <c>Stellaegis.Access.Client</c>.</exception>
     public static async Task<AccessRights> ReadAccessRightsAsync(this HttpContext http, CancellationToken cancellationToken)
     {
         Guard.NotNull(http);
         var rights = http.RequestServices.GetService<IAccessRights>() ?? throw new InvalidOperationException(
-            $"No {nameof(IAccessRights)} is registered: the rights are read where Access is in process, not through Stellaegis.Access.Client.");
+            $"No {nameof(IAccessRights)} is registered: hold Access in process, or ask it over HTTP with Stellaegis.Access.Client.");
         if (http.User.Identity?.IsAuthenticated != true || Callers.Read(http) is not { } caller)
             return AccessRights.None;
         return await rights.ReadAsync(caller.Subject, caller.Via, caller.Space, caller.SecondFactor, cancellationToken).ConfigureAwait(false);

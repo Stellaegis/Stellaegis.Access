@@ -46,8 +46,12 @@ public interface IAccessClientTokenProvider
 /// by Access with the same codes, and reads as a refusal of every person: it fails closed, and the log of Access says
 /// whom it refused. The question for a person carries whether the
 /// session proved a second factor.
+/// <para>
+/// The rights read at once go to <c>users/rights</c>, <c>admins/rights</c> and <c>clients/rights</c>, under the port of
+/// the core too, and are never cached: a 200 is the answer, empty lists included, and anything else throws.
+/// </para>
 /// </summary>
-public sealed class HttpAccessDecision(HttpClient http, IServiceProvider services) : IAccessDecision
+public sealed class HttpAccessDecision(HttpClient http, IServiceProvider services) : IAccessDecision, IAccessRights
 {
     private readonly IAccessClientTokenProvider? _tokens = Guard.NotNull(services).GetService<IAccessClientTokenProvider>();
 
@@ -71,19 +75,53 @@ public sealed class HttpAccessDecision(HttpClient http, IServiceProvider service
                 ? ("users/decide", new UserQuestion(subject.Id, compartment.Value, operation.Identity, via?.Id, secondFactor))
                 : ("admins/decide", new AdminQuestion(subject.Id, operation.Identity, via?.Id, secondFactor));
 
-        using var request = new HttpRequestMessage(HttpMethod.Post, route) { Content = JsonContent.Create(body, body.GetType()) };
-        if (_tokens is not null && await _tokens.GetTokenAsync(cancellationToken).ConfigureAwait(false) is { } token)
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-        using var response = await http.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        using var response = await AskAsync(route, body, cancellationToken).ConfigureAwait(false);
         if (response.StatusCode == HttpStatusCode.NoContent)
             return Result.Success();
         var error = await response.ReadErrorAsync(cancellationToken).ConfigureAwait(false);
         if (response.StatusCode == HttpStatusCode.Forbidden && error is not null && Refusals.TryGetValue(error.Code, out var refusal))
             return Result.Failure(refusal);
-        throw new HttpRequestException(
-            $"Access answered {(int)response.StatusCode}{(error is null ? "" : $" {error.Code}: {error.Message}")}, which is no decision.",
-            null, response.StatusCode);
+        throw Unexpected(response, error, "which is no decision");
     }
+
+    /// <inheritdoc/>
+    public Task<AccessRights> ReadAsync(Actor actor, Space space, bool secondFactor, CancellationToken cancellationToken = default)
+    {
+        Guard.NotNull(actor);
+        return ReadAsync(AccessSubject.Of(actor), actor.Via is { } via ? AccessSubject.Of(via) : null, space, secondFactor, cancellationToken);
+    }
+
+    /// <inheritdoc/>
+    public async Task<AccessRights> ReadAsync(AccessSubject subject, AccessSubject? via, Space space, bool secondFactor, CancellationToken cancellationToken = default)
+    {
+        Guard.NotNull(subject);
+        Guard.NotNull(space);
+
+        var (route, body) = subject.Kind == SubjectKind.Client
+            ? ("clients/rights", (object)new ClientRights(subject.Id, space.ToSegment(), via?.Id))
+            : space.Compartment is { } compartment
+                ? ("users/rights", new UserRights(subject.Id, compartment.Value, via?.Id, secondFactor))
+                : ("admins/rights", new AdminRights(subject.Id, via?.Id, secondFactor));
+
+        using var response = await AskAsync(route, body, cancellationToken).ConfigureAwait(false);
+        if (response.StatusCode != HttpStatusCode.OK)
+            throw Unexpected(response, await response.ReadErrorAsync(cancellationToken).ConfigureAwait(false), "where the rights were asked");
+        // A body without the two lists is not an answer of Access: read as nothing held, it would empty every menu in silence.
+        return await response.Content.ReadFromJsonAsync<AccessRights>(cancellationToken).ConfigureAwait(false) is { Allowed: not null, AwaitingSecondFactor: not null } rights
+            ? rights
+            : throw Unexpected(response, null, "without the two lists of the rights");
+    }
+
+    private async Task<HttpResponseMessage> AskAsync(string route, object body, CancellationToken cancellationToken)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, route) { Content = JsonContent.Create(body, body.GetType()) };
+        if (_tokens is not null && await _tokens.GetTokenAsync(cancellationToken).ConfigureAwait(false) is { } token)
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        return await http.SendAsync(request, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static HttpRequestException Unexpected(HttpResponseMessage response, Error? error, string what)
+        => new($"Access answered {(int)response.StatusCode}{(error is null ? "" : $" {error.Code}: {error.Message}")}, {what}.", null, response.StatusCode);
 
     // What the decision routes answer by design: a 204 is a yes, a 403 carrying one of these codes is a refusal of
     // the person, given back as the error of Access itself. Anything else is not a decision — a 401 of the client's
@@ -99,14 +137,20 @@ public sealed class HttpAccessDecision(HttpClient http, IServiceProvider service
     private sealed record AdminQuestion(string Subject, string Operation, string? Via, bool SecondFactor);
 
     private sealed record ClientQuestion(string Subject, string Space, string Operation, string? Via);
+
+    private sealed record UserRights(string Subject, string Compartment, string? Via, bool SecondFactor);
+
+    private sealed record AdminRights(string Subject, string? Via, bool SecondFactor);
+
+    private sealed record ClientRights(string Subject, string Space, string? Via);
 }
 
 /// <summary>Registers the decision over HTTP, with its cache.</summary>
 public static class AccessClientServiceCollectionExtensions
 {
     /// <summary>
-    /// Registers <see cref="IAccessDecision"/> over HTTP, its options bound from <paramref name="sectionName"/> and
-    /// validated at startup, behind the cache of decisions (<see cref="AccessDecisionCache"/>, options under
+    /// Registers <see cref="IAccessDecision"/> and <see cref="IAccessRights"/> over HTTP, their options bound from <paramref name="sectionName"/> and
+    /// validated at startup, the decision behind its cache (<see cref="AccessDecisionCache"/>, options under
     /// <c>Stellaegis:Access:Cache</c>). For a resource server that has no Access in process:
     /// <code>
     /// builder.Services.AddStellaegisAccessClient(builder.Configuration).AddStellaegisAccessPolicies();
@@ -146,5 +190,6 @@ public static class AccessClientServiceCollectionExtensions
         services.AddScoped<IAccessDecision>(provider => new CachedAccessDecision(
             provider.GetRequiredService<HttpAccessDecision>(),
             provider.GetRequiredService<AccessDecisionCache>()));
+        services.AddScoped<IAccessRights>(provider => provider.GetRequiredService<HttpAccessDecision>());
     }
 }

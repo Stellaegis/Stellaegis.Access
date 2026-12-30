@@ -180,6 +180,32 @@ public sealed class ClientTests
         Assert.Equal(AccessErrors.SecondFactorRequiredCode, refused.Error!.Code);
     }
 
+    [Fact]
+    public async Task Over_HTTP_the_rights_read_at_once_say_what_the_decision_answers()
+    {
+        await using var access = await StartAccessAsync();
+        await using var inventory = await StartInventoryAsync(access, cache: false);
+        using var here = inventory.Services.CreateScope();
+        using var there = access.Services.CreateScope();
+        // The projection writes in Access; the decision and the rights are asked from the host apart.
+        await RightsAgreement.AssertAsync(
+            there.ServiceProvider.GetRequiredService<IAccessProjection>(),
+            here.ServiceProvider.GetRequiredService<IAccessDecision>(),
+            here.ServiceProvider.GetRequiredService<IAccessRights>(), Ct);
+    }
+
+    [Fact]
+    public async Task The_rights_are_an_answer_of_Access_or_fail_the_request()
+    {
+        // Empty lists would hide every menu without a word: only Access may say them.
+        foreach (var (status, code) in new (HttpStatusCode, string?)[]
+        {
+            (HttpStatusCode.OK, null), (HttpStatusCode.NoContent, null), (HttpStatusCode.Unauthorized, null),
+            (HttpStatusCode.Forbidden, AccessErrors.DeniedCode), (HttpStatusCode.InternalServerError, null),
+        })
+            await Assert.ThrowsAsync<HttpRequestException>(() => ProviderAnswering(status, code).GetRequiredService<IAccessRights>().ReadAsync(JaneActor, Acme, secondFactor: false, Ct));
+    }
+
     /// <summary>Access as the client sees it: one answer, whatever was asked.</summary>
     private sealed class AnsweringAccess(HttpStatusCode status, string? code) : HttpMessageHandler
     {
@@ -195,12 +221,15 @@ public sealed class ClientTests
     }
 
     private static IAccessDecision DecisionAnswering(HttpStatusCode status, string? code = null)
+        => ProviderAnswering(status, code).GetRequiredService<IAccessDecision>();
+
+    private static ServiceProvider ProviderAnswering(HttpStatusCode status, string? code)
     {
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddStellaegisAccessClient(options => options.BaseUrl = "https://access.test/api/access", cache => cache.Enabled = false)
             .ConfigurePrimaryHttpMessageHandler(() => new AnsweringAccess(status, code));
-        return services.BuildServiceProvider().GetRequiredService<IAccessDecision>();
+        return services.BuildServiceProvider();
     }
 
     [Fact]

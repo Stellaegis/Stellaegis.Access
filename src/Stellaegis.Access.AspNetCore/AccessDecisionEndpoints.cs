@@ -29,6 +29,25 @@ public sealed record AdminDecisionRequest(string Subject, string Operation, stri
 /// <param name="SecondFactor">Unused for a client, which has no second factor; kept for the shape of the three questions.</param>
 public sealed record ClientDecisionRequest(string Subject, string Space, string Operation, string? Via = null, bool SecondFactor = false);
 
+/// <summary>What a person may do in a compartment, asked at once.</summary>
+/// <param name="Subject">The person, by the <c>sub</c> of their account.</param>
+/// <param name="Compartment">The compartment the request acts in.</param>
+/// <param name="Via">The client acting on the person's behalf, or <see langword="null"/>.</param>
+/// <param name="SecondFactor">Whether the session of the person proved a second factor.</param>
+public sealed record UserRightsRequest(string Subject, string Compartment, string? Via = null, bool SecondFactor = false);
+
+/// <summary>What a person may do in the shared space — an operator of the platform —, asked at once.</summary>
+/// <param name="Subject">The person, by the <c>sub</c> of their account.</param>
+/// <param name="Via">The client acting on the person's behalf, or <see langword="null"/>.</param>
+/// <param name="SecondFactor">Whether the session of the person proved a second factor.</param>
+public sealed record AdminRightsRequest(string Subject, string? Via = null, bool SecondFactor = false);
+
+/// <summary>What a client may do in a space, asked at once.</summary>
+/// <param name="Subject">The client, by its <c>client_id</c>.</param>
+/// <param name="Space">The space, as a segment: a compartment, or <c>_shared</c>.</param>
+/// <param name="Via">The client acting on the client's behalf, or <see langword="null"/>.</param>
+public sealed record ClientRightsRequest(string Subject, string Space, string? Via = null);
+
 /// <summary>
 /// Maps the decision routes of Access, what a resource server apart calls through <c>Stellaegis.Access.Client</c>:
 /// one route per domain, for the isolation of the three, the same decision behind. A yes answers 204, a refusal
@@ -40,8 +59,10 @@ public sealed record ClientDecisionRequest(string Subject, string Space, string 
 ///   <item><c>POST access/users/decide</c> — a person in a compartment</item>
 ///   <item><c>POST access/admins/decide</c> — a person in the shared space</item>
 ///   <item><c>POST access/clients/decide</c> — a client in a space</item>
+///   <item><c>POST access/users/rights</c>, <c>access/admins/rights</c>, <c>access/clients/rights</c> — the same three,
+///   without an operation: the <see cref="AccessRights"/> of the subject, 200 with two empty lists when it holds nothing</item>
 /// </list>
-/// All three are labelled <c>decisions.read</c>: the host grants it, in the shared space, to the clients of the
+/// All are labelled <c>decisions.read</c>: the host grants it, in the shared space, to the clients of the
 /// resource servers that ask — Access decides who may ask Access. The module has no compartments: the routes read
 /// no request context, and are mapped on a private network, called machine to machine.
 /// </remarks>
@@ -94,6 +115,40 @@ public static class AccessDecisionEndpoints
             .ProducesProblem(StatusCodes.Status403Forbidden)
             .ProducesProblem(StatusCodes.Status400BadRequest);
 
+        group.MapPost("/users/rights", async (UserRightsRequest request, IAccessRights rights, CancellationToken ct) =>
+            {
+                if (request is null || !Compartment.TryParse(request.Compartment, out var compartment))
+                    return Invalid("The rights of a person are asked in a compartment.");
+                if (Subjects(request.Subject, request.Via, SubjectKind.Person) is not { } asked)
+                    return Invalid("The rights are asked for a subject.");
+                return Results.Ok(await rights.ReadAsync(asked.Subject, asked.Via, compartment, request.SecondFactor, ct));
+            })
+            .WithMetadata(AccessOperations.DecisionsRead)
+            .Produces<AccessRights>(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status400BadRequest);
+
+        group.MapPost("/admins/rights", async (AdminRightsRequest request, IAccessRights rights, CancellationToken ct) =>
+            {
+                if (request is null || Subjects(request.Subject, request.Via, SubjectKind.Person) is not { } asked)
+                    return Invalid("The rights are asked for a subject.");
+                return Results.Ok(await rights.ReadAsync(asked.Subject, asked.Via, Space.Shared, request.SecondFactor, ct));
+            })
+            .WithMetadata(AccessOperations.DecisionsRead)
+            .Produces<AccessRights>(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status400BadRequest);
+
+        group.MapPost("/clients/rights", async (ClientRightsRequest request, IAccessRights rights, CancellationToken ct) =>
+            {
+                if (request is null || !SpaceSegments.TryParse(request.Space, out var space))
+                    return Invalid("The rights of a client are asked in a space: a compartment, or _shared.");
+                if (Subjects(request.Subject, request.Via, SubjectKind.Client) is not { } asked)
+                    return Invalid("The rights are asked for a subject.");
+                return Results.Ok(await rights.ReadAsync(asked.Subject, asked.Via, space, secondFactor: false, ct));
+            })
+            .WithMetadata(AccessOperations.DecisionsRead)
+            .Produces<AccessRights>(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status400BadRequest);
+
         return group;
     }
 
@@ -101,11 +156,18 @@ public static class AccessDecisionEndpoints
 
     private static (AccessSubject Subject, AccessSubject? Via, Operation Operation)? Question(string? subject, string? operation, string? via, SubjectKind kind)
     {
-        if (string.IsNullOrWhiteSpace(subject) || !Actor.TryParse(subject, out _) || !OperationIdentities.IsIdentity(operation))
+        if (Subjects(subject, via, kind) is not { } asked || !OperationIdentities.IsIdentity(operation))
+            return null;
+        var dot = operation.IndexOf('.', StringComparison.Ordinal);
+        return (asked.Subject, asked.Via, new Operation(operation[..dot], operation[(dot + 1)..], OperationKind.Read));
+    }
+
+    private static (AccessSubject Subject, AccessSubject? Via)? Subjects(string? subject, string? via, SubjectKind kind)
+    {
+        if (string.IsNullOrWhiteSpace(subject) || !Actor.TryParse(subject, out _))
             return null;
         if (via is not null && (string.IsNullOrWhiteSpace(via) || !Actor.TryParse(via, out _)))
             return null;
-        var dot = operation.IndexOf('.', StringComparison.Ordinal);
-        return (new AccessSubject(kind, subject), via is null ? null : AccessSubject.Client(via), new Operation(operation[..dot], operation[(dot + 1)..], OperationKind.Read));
+        return (new AccessSubject(kind, subject), via is null ? null : AccessSubject.Client(via));
     }
 }

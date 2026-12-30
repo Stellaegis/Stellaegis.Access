@@ -5,7 +5,15 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [Unreleased] — 6.2.0
+
+### Added
+
+- **What a caller may do, read at once.** `IAccessRights` answers the operations a subject holds in a space, those the
+  decision would allow and those that only wait for a second factor, and `HttpContext.ReadAccessRightsAsync(ct)` asks it
+  for the caller of a route, read as the policies read them. A host that asked the decision once per operation to
+  build its menus asks once; and it no longer reads the `amr` of the token itself. No schema changes. The README,
+  § *What a caller may do, before they ask*.
 
 ## [6.1.2] — 2026-11-16
 

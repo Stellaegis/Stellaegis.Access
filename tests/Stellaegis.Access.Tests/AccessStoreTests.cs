@@ -169,6 +169,10 @@ public abstract class AccessStoreTests(IAccessDatabaseFixture database) : IAsync
     }
 
     [Fact]
+    public Task The_rights_read_at_once_say_what_the_decision_answers_one_by_one()
+        => RightsAgreement.AssertAsync(Projection, Decision, Services.GetRequiredService<IAccessRights>(), Ct);
+
+    [Fact]
     public async Task A_snapshot_replaces_rather_than_adds_and_an_empty_one_removes_everything()
     {
         await Projection.ReplaceMembershipsAsync(Jane, [Acme, Globex], Ct);

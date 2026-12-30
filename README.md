@@ -98,6 +98,24 @@ A refusal of a policy answers 403 with problem details carrying the code — `Ac
 again with a second factor from a right it does not hold. The answer replaces ASP.NET Core's handler of the
 outcomes; a host that brought its own keeps it, and finds the error on `AccessRefusal`.
 
+### What a caller may do, before they ask
+
+A screen hides a menu or greys a button by the rights of the person in front of it. `IAccessRights` reads them at once,
+where asking the decision takes one question per operation:
+
+```csharp
+app.MapGet("/api/me/operations", (HttpContext http, CancellationToken ct) => http.ReadAccessRightsAsync(ct)).RequireAuthorization();
+// { "allowed": ["items.read"], "awaitingSecondFactor": ["payroll.pay"] }
+```
+
+`ReadAccessRightsAsync(ct)` takes the caller, the client acting for them, the space and the second factor from the request
+as the policies do, and answers what the decision would: `allowed` now, and `awaitingSecondFactor`, held but refused to this
+session until it proves one, which a screen offers rather than hides. On a route that reads the request context, the
+space is the compartment of the request; on a route without one, the shared space. The route asks an authenticated
+caller and no operation: whoever holds nothing gets two empty lists, never a refusal. ⚠ It is a courtesy, not the
+boundary: each route decides again. The rights are read where Access is in process; a host on
+`Stellaegis.Access.Client` does not have them.
+
 Whether a client may act on a person's behalf at all is not Access's to say: it is an attribute of the client at
 the issuer, checked when the token carrying `act` is issued. Access only intersects.
 

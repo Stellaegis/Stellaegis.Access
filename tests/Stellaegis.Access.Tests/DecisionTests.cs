@@ -1,3 +1,4 @@
+using Microsoft.Extensions.DependencyInjection;
 using Stellaegis.Primitives;
 using static Stellaegis.Access.Tests.Fixtures;
 
@@ -200,4 +201,11 @@ public sealed class SubjectTests
         Assert.Throws<ArgumentException>(() => AccessSubject.Person(Guid.Empty));
     }
 
+
+    [Fact]
+    public async Task The_rights_read_at_once_say_what_the_decision_answers_one_by_one()
+    {
+        using var host = new TestHost();
+        await RightsAgreement.AssertAsync(host.Projection, host.Decision, host.Services.GetRequiredService<IAccessRights>(), TestContext.Current.CancellationToken);
+    }
 }

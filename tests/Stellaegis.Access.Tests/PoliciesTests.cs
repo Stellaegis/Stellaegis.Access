@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Stellaegis.Access.AspNetCore;
 using Stellaegis.Primitives;
+using Stellaegis.Primitives.AspNetCore;
 using static Stellaegis.Access.Tests.Fixtures;
 
 namespace Stellaegis.Access.Tests;
@@ -254,5 +255,50 @@ public sealed class PoliciesTests
         var host = new ServiceCollection();
         host.AddSingleton<Microsoft.AspNetCore.Authorization.IAuthorizationMiddlewareResultHandler, HostOutcomes>();
         Assert.Equal(typeof(HostOutcomes), Outcomes(host.AddStellaegisAccessPolicies()));
+    }
+
+    [Fact]
+    public async Task A_route_answers_the_rights_of_its_caller_where_the_policies_would_decide_them()
+    {
+        await using var app = await WebTestHost.StartAsync(
+            app =>
+            {
+                app.MapGroup("/api/orgs/{org}").BelongsTo<ItemsModule>().RequireRequestContext().LoadsNoResource()
+                    .MapGet("/me", (HttpContext http, CancellationToken ct) => http.ReadAccessRightsAsync(ct)).RequireAuthorization();
+                app.MapGet("/api/me", (HttpContext http, CancellationToken ct) => http.ReadAccessRightsAsync(ct)).RequireAuthorization();
+                app.MapGet("/open/me", (HttpContext http, CancellationToken ct) => http.ReadAccessRightsAsync(ct)).AllowAnonymous();
+            },
+            ct: Ct);
+        var projection = ProjectionOf(app, out var scope);
+        using (scope)
+        {
+            await projection.ReplaceMembershipsAsync(Jane, [Acme], Ct);
+            await projection.ReplaceUserGrantsAsync(Jane, Acme, [new(ItemsRead.Identity), AccessGrant.Of(PayrollPay)], Ct);
+            await projection.ReplaceAdminGrantsAsync(Jane, [new(ToolsModule.Read.Identity, true)], Ct);
+            await projection.ReplaceClientGrantsAsync(Desktop, Acme, [ItemsRead.Identity], Ct);
+
+            async Task AssertRightsAsync(HttpClient caller, string route, string[] allowed, string[] awaiting)
+            {
+                var rights = (await caller.GetFromJsonAsync<AccessRights>(route, Ct))!;
+                Assert.Equal(allowed, rights.Allowed);
+                Assert.Equal(awaiting, rights.AwaitingSecondFactor);
+            }
+
+            // In the compartment of the route, in the shared space elsewhere, with what the session proved.
+            await AssertRightsAsync(app.AsPerson(Jane), "/api/orgs/acme/me", ["items.read"], ["payroll.pay"]);
+            await AssertRightsAsync(app.AsPerson(Jane, amr: "pwd,otp,mfa"), "/api/orgs/acme/me", ["items.read", "payroll.pay"], []);
+            await AssertRightsAsync(app.AsPerson(Jane, via: Desktop), "/api/orgs/acme/me", ["items.read"], []);
+            await AssertRightsAsync(app.AsPerson(Jane), "/api/orgs/globex/me", [], []);
+            await AssertRightsAsync(app.AsPerson(Jane), "/api/me", [], ["tools.read"]);
+            await AssertRightsAsync(app.AsPerson(Jane, amr: "mfa"), "/api/me", ["tools.read"], []);
+            await AssertRightsAsync(app.AsClient(Desktop), "/api/orgs/acme/me", ["items.read"], []);
+
+            // Holding nothing is an answer; naming a job, or nobody, is holding nothing; no session is no answer.
+            await AssertRightsAsync(app.AsPerson(Guid.NewGuid().ToString("N")), "/api/me", [], []);
+            await projection.ReplaceAdminGrantsAsync("job:install", [new(ToolsModule.Read.Identity)], Ct);
+            await AssertRightsAsync(app.AsPerson("job:install"), "/api/me", [], []);
+            await AssertRightsAsync(app.GetTestClient(), "/open/me", [], []);
+            Assert.Equal(HttpStatusCode.Unauthorized, (await app.GetTestClient().GetAsync("/api/me", Ct)).StatusCode);
+        }
     }
 }

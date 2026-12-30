@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Stellaegis.Primitives;
+using Stellaegis.Primitives.AspNetCore;
 
 namespace Stellaegis.Access.AspNetCore;
 
@@ -8,7 +9,7 @@ namespace Stellaegis.Access.AspNetCore;
 public static class AccessRightsExtensions
 {
     /// <summary>
-    /// The rights of the caller in the space of the request: who, through which client, where, and whether the session
+    /// The rights of the caller in the application the route belongs to, in the space of the request: who, through which client, where, and whether the session
     /// proved a second factor are read as the policies of Access read them, so that what this answers is what the
     /// routes will. On a route that reads the request context, the space is the compartment of the request; on a route
     /// of a module without compartments, the shared space.
@@ -27,17 +28,22 @@ public static class AccessRightsExtensions
     /// <param name="cancellationToken">Cancels the reading, the request's own in a route.</param>
     /// <example>
     /// <code>
-    /// app.MapGet("/api/me/operations", (HttpContext http, CancellationToken ct) => http.ReadAccessRightsAsync(ct)).RequireAuthorization();
+    /// app.MapGroup("/api/invoicing").OfApplication("invoicing")
+    ///    .MapGet("/me/operations", (HttpContext http, CancellationToken ct) => http.ReadAccessRightsAsync(ct)).RequireAuthorization();
     /// </code>
     /// </example>
-    /// <exception cref="InvalidOperationException">The host holds Access neither in process nor through <c>Stellaegis.Access.Client</c>.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The route belongs to no application, or the host holds Access neither in process nor through <c>Stellaegis.Access.Client</c>.
+    /// </exception>
     public static async Task<AccessRights> ReadAccessRightsAsync(this HttpContext http, CancellationToken cancellationToken)
     {
         Guard.NotNull(http);
         var rights = http.RequestServices.GetService<IAccessRights>() ?? throw new InvalidOperationException(
             $"No {nameof(IAccessRights)} is registered: hold Access in process, or ask it over HTTP with Stellaegis.Access.Client.");
+        var application = http.GetEndpoint()?.GetApplication() ?? throw new InvalidOperationException(
+            "The rights are read in an application, and this route belongs to none: declare it on its group, .OfApplication(\"invoicing\").");
         if (http.User.Identity?.IsAuthenticated != true || Callers.Read(http) is not { } caller)
             return AccessRights.None;
-        return await rights.ReadAsync(caller.Subject, caller.Via, caller.Space, caller.SecondFactor, cancellationToken).ConfigureAwait(false);
+        return await rights.ReadAsync(caller.Subject, caller.Via, caller.Space, application, caller.SecondFactor, cancellationToken).ConfigureAwait(false);
     }
 }

@@ -5,6 +5,53 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [7.0.0] — Unreleased
+
+A right belongs to an application. Several applications may share one Access and mount the same module: `documents.read`
+in invoicing is no longer `documents.read` in payroll. Runs on `Stellaegis.Primitives` 6.2.0.
+
+### Changed
+
+- **A right is a permission**, an operation in an application: `Permission` of Primitives, written
+  `invoicing:documents.read`. The decision, the rights, the stores, the projection and the cache take one where they took
+  an operation: `IAccessDecision.DecideAsync(…, Permission, …)`, `AccessGrant(Permission, RequiresSecondFactor)`,
+  `AccessGrant.Of(application, operation)`. `IAccessRights.ReadAsync` takes the application, and answers its operations.
+- **A policy is named after a permission.** `AddStellaegisAccessPolicies()` answers `invoicing:documents.read`, which
+  `RequireAuthorizationPerPermission()` of Primitives names on the routes of a group marked `OfApplication("invoicing")`.
+  A policy named `documents.read` is no longer Access's: the host does not start.
+- **`HttpContext.ReadAccessRightsAsync(ct)`** reads the rights of the application the route belongs to, and throws on a
+  route that belongs to none.
+- **Who may ask Access depends on the question.** The caller of a decision or rights route holds `decisions.read` in the
+  application it asks about, in the shared space; Access checks it, and answers 403 `Access.AskerDenied` otherwise. The
+  routes carry no operation any more.
+- **Over HTTP**, the questions carry `application` beside `operation`; the rights of a client are projected as objects,
+  `[{ "application": …, "operation": … }]`, as those of a person are.
+- **The schema**: `application`, a column of the three tables of rights and of their keys. Script `0002_authz.sql`, on
+  both engines.
+
+### Removed
+
+- `OperationIdentities`: a `Permission` is well formed by construction.
+
+### Fixed
+
+- **A service that may not ask is no longer read as a refusal of the person.** `Stellaegis.Access.Client` throws on
+  `Access.AskerDenied`, as on any fault of the installation.
+- **Two questions never share an entry of the cache.** Its key was joined with colons, which an identifier may hold: two
+  crafted identifiers could read the same. It is joined with a character no identifier holds.
+
+### Updating from 6.2.0
+
+1. **Name your application**, a lowercase code of 3 to 63 letters and digits, and mark the groups:
+   `.OfApplication("invoicing")` and `.RequireAuthorizationPerPermission()`, in place of
+   `.RequireAuthorizationPerOperation(operation => operation.ToString())`. The projection routes of Access belong to the
+   base, `stellaegis`; the decision routes take neither.
+2. **Install.** ⚠ The script removes every right, and keeps the memberships: a right of 6.x names no application, and
+   nothing tells which. Nobody holds anything until the registry has projected the rights again. Stop the hosts, install,
+   project, start.
+3. **Grant `decisions.read`** to the client of each resource server in every application it serves, in the shared space.
+4. **Update the hosts together**: a `Stellaegis.Access.Client` of 6.x is refused by the routes of 7.0.0 with a 400.
+
 ## [6.2.0] — 2026-12-30
 
 What a caller may do, read at once, in process or over HTTP: what the menus of an application are built from. And a

@@ -37,7 +37,7 @@ public sealed class PoliciesTests
             await projection.ReplaceMembershipsAsync(Jane, [Acme], Ct);
             Assert.Equal(HttpStatusCode.Forbidden, (await jane.GetAsync("/api/orgs/acme/items", Ct)).StatusCode);
 
-            await projection.ReplaceUserGrantsAsync(Jane, Acme, [new(ItemsRead.Identity)], Ct);
+            await projection.ReplaceUserGrantsAsync(Jane, Acme, [new(ItemsRead.Here())], Ct);
             var seen = await jane.GetFromJsonAsync<WebTestHost.Seen>("/api/orgs/acme/items", Ct);
             Assert.Equal(new WebTestHost.Seen(Jane, null, "acme"), seen);
 
@@ -53,7 +53,7 @@ public sealed class PoliciesTests
         var projection = ProjectionOf(app, out var scope);
         using (scope)
         {
-            await projection.ReplaceClientGrantsAsync(Desktop, Acme, [ItemsRead.Identity], Ct);
+            await projection.ReplaceClientGrantsAsync(Desktop, Acme, [ItemsRead.Here()], Ct);
             var desktop = app.AsClient(Desktop);
 
             var seen = await desktop.GetFromJsonAsync<WebTestHost.Seen>("/api/orgs/acme/items", Ct);
@@ -71,8 +71,8 @@ public sealed class PoliciesTests
         using (scope)
         {
             await projection.ReplaceMembershipsAsync(Jane, [Acme], Ct);
-            await projection.ReplaceUserGrantsAsync(Jane, Acme, [new(ItemsRead.Identity), new(ItemsWrite.Identity)], Ct);
-            await projection.ReplaceClientGrantsAsync(Desktop, Acme, [ItemsRead.Identity], Ct);
+            await projection.ReplaceUserGrantsAsync(Jane, Acme, [new(ItemsRead.Here()), new(ItemsWrite.Here())], Ct);
+            await projection.ReplaceClientGrantsAsync(Desktop, Acme, [ItemsRead.Here()], Ct);
             var janeViaDesktop = app.AsPerson(Jane, via: Desktop);
 
             var seen = await janeViaDesktop.GetFromJsonAsync<WebTestHost.Seen>("/api/orgs/acme/items", Ct);
@@ -96,15 +96,15 @@ public sealed class PoliciesTests
 
             // A right in a compartment opens nothing in the shared space.
             await projection.ReplaceMembershipsAsync(Jane, [Acme], Ct);
-            await projection.ReplaceUserGrantsAsync(Jane, Acme, [new(ToolsModule.Read.Identity)], Ct);
+            await projection.ReplaceUserGrantsAsync(Jane, Acme, [new(ToolsModule.Read.Here())], Ct);
             Assert.Equal(HttpStatusCode.Forbidden, (await jane.GetAsync("/api/tools", Ct)).StatusCode);
 
-            await projection.ReplaceAdminGrantsAsync(Jane, [new(ToolsModule.Read.Identity)], Ct);
+            await projection.ReplaceAdminGrantsAsync(Jane, [new(ToolsModule.Read.Here())], Ct);
             Assert.Equal(HttpStatusCode.OK, (await jane.GetAsync("/api/tools", Ct)).StatusCode);
 
             // A client of the platform, with its right in the shared space.
             Assert.Equal(HttpStatusCode.Forbidden, (await app.AsClient(Inventory).GetAsync("/api/tools", Ct)).StatusCode);
-            await projection.ReplaceClientGrantsAsync(Inventory, Space.Shared, [ToolsModule.Read.Identity], Ct);
+            await projection.ReplaceClientGrantsAsync(Inventory, Space.Shared, [ToolsModule.Read.Here()], Ct);
             Assert.Equal(HttpStatusCode.OK, (await app.AsClient(Inventory).GetAsync("/api/tools", Ct)).StatusCode);
         }
     }
@@ -117,8 +117,8 @@ public sealed class PoliciesTests
         using (scope)
         {
             // Only the code writes job:… — a token naming one is refused, whatever was projected for it.
-            await projection.ReplaceAdminGrantsAsync("job:install", [new(ToolsModule.Read.Identity)], Ct);
-            await projection.ReplaceClientGrantsAsync("job:install", Space.Shared, [ToolsModule.Read.Identity], Ct);
+            await projection.ReplaceAdminGrantsAsync("job:install", [new(ToolsModule.Read.Here())], Ct);
+            await projection.ReplaceClientGrantsAsync("job:install", Space.Shared, [ToolsModule.Read.Here()], Ct);
             Assert.Equal(HttpStatusCode.Forbidden, (await app.AsPerson("job:install").GetAsync("/api/tools", Ct)).StatusCode);
             Assert.Equal(HttpStatusCode.Forbidden, (await app.AsClient("job:install").GetAsync("/api/tools", Ct)).StatusCode);
         }
@@ -133,10 +133,10 @@ public sealed class PoliciesTests
         {
             // A member of acme holding the purge in acme does not purge acme: the purge is an act of administration.
             await projection.ReplaceMembershipsAsync(Jane, [Acme], Ct);
-            await projection.ReplaceUserGrantsAsync(Jane, Acme, [new(ItemsModule.Purge.Identity)], Ct);
+            await projection.ReplaceUserGrantsAsync(Jane, Acme, [new(ItemsModule.Purge.Here())], Ct);
             Assert.Equal(HttpStatusCode.Forbidden, (await app.AsPerson(Jane).DeleteAsync("/api/admin/items/compartments/acme", Ct)).StatusCode);
 
-            await projection.ReplaceAdminGrantsAsync(Jane, [new(ItemsModule.Purge.Identity)], Ct);
+            await projection.ReplaceAdminGrantsAsync(Jane, [new(ItemsModule.Purge.Here())], Ct);
             var seen = await (await app.AsPerson(Jane).DeleteAsync("/api/admin/items/compartments/acme", Ct)).Content.ReadFromJsonAsync<WebTestHost.Seen>(Ct);
             Assert.Equal(new WebTestHost.Seen(Jane, null, "acme"), seen);
         }
@@ -151,7 +151,7 @@ public sealed class PoliciesTests
         {
             Assert.Equal(HttpStatusCode.Unauthorized, (await app.GetTestClient().GetAsync("/api/orgs/acme/items", Ct)).StatusCode);
 
-            await projection.ReplaceAdminGrantsAsync(Jane, [new(ItemsRead.Identity)], Ct);
+            await projection.ReplaceAdminGrantsAsync(Jane, [new(ItemsRead.Here())], Ct);
             Assert.Equal(HttpStatusCode.Forbidden, (await app.AsPerson(Jane).GetAsync("/api/orgs/Not-A-Compartment/items", Ct)).StatusCode);
         }
     }
@@ -169,31 +169,61 @@ public sealed class PoliciesTests
 
         var provider = app.Services.GetRequiredService<IAuthorizationPolicyProvider>();
         Assert.Null(await provider.GetPolicyAsync("nowhere"));
-        Assert.NotNull(await provider.GetPolicyAsync("items.read"));
-        Assert.Contains((await provider.GetPolicyAsync("items.read"))!.Requirements, requirement => requirement is AccessRequirement { Operation: "items.read" });
+        Assert.NotNull(await provider.GetPolicyAsync("warehouse:items.read"));
+        Assert.Null(await provider.GetPolicyAsync("items.read"));   // an operation of no application names no policy: the startup refuses it
+        Assert.Contains((await provider.GetPolicyAsync("warehouse:items.read"))!.Requirements, requirement => requirement is AccessRequirement asked && asked.Permission == ItemsRead.Here());
     }
 
     [Fact]
     public async Task A_policy_required_by_hand_is_decided_too()
     {
         await using var app = await WebTestHost.StartAsync(
-            more: app => app.MapGet("/api/by-hand", () => Results.Ok()).RequireAuthorization("tools.read"),
+            more: app => app.MapGet("/api/by-hand", () => Results.Ok()).RequireAuthorization("warehouse:tools.read"),
             ct: Ct);
         var projection = ProjectionOf(app, out var scope);
         using (scope)
         {
             Assert.Equal(HttpStatusCode.Forbidden, (await app.AsPerson(Jane).GetAsync("/api/by-hand", Ct)).StatusCode);
-            await projection.ReplaceAdminGrantsAsync(Jane, [new(ToolsModule.Read.Identity)], Ct);
+            await projection.ReplaceAdminGrantsAsync(Jane, [new(ToolsModule.Read.Here())], Ct);
             Assert.Equal(HttpStatusCode.OK, (await app.AsPerson(Jane).GetAsync("/api/by-hand", Ct)).StatusCode);
         }
     }
 
     [Fact]
-    public void The_requirement_refuses_what_is_not_an_operation_identity()
+    public void The_requirement_names_a_permission()
     {
-        Assert.Throws<ArgumentException>(() => new AccessRequirement("Items.Read"));
-        Assert.Throws<ArgumentException>(() => new AccessRequirement("items"));
-        Assert.Equal("items.read", new AccessRequirement("items.read").ToString());
+        Assert.Throws<ArgumentNullException>(() => new AccessRequirement(null!));
+        Assert.Equal("warehouse:items.read", new AccessRequirement(ItemsRead.Here()).ToString());
+    }
+
+    [Fact]
+    public async Task Two_applications_of_one_host_mount_the_same_module_and_a_right_in_one_opens_nothing_in_the_other()
+    {
+        await using var app = await WebTestHost.StartAsync(
+            app => app.MapGroup("/api/payroll").OfApplication(Payroll).BelongsTo<ToolsModule>().LoadsNoResource().RequireAuthorizationPerPermission()
+                .MapGet("/tools", () => Results.Ok()).WithMetadata(ToolsModule.Read),
+            ct: Ct);
+        var projection = ProjectionOf(app, out var scope);
+        using (scope)
+        {
+            await projection.ReplaceAdminGrantsAsync(Jane, [new(ToolsModule.Read.Here())], Ct);
+            Assert.Equal(HttpStatusCode.OK, (await app.AsPerson(Jane).GetAsync("/api/tools", Ct)).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await app.AsPerson(Jane).GetAsync("/api/payroll/tools", Ct)).StatusCode);
+
+            await projection.ReplaceAdminGrantsAsync(Jane, [new(Permission.Of(Payroll, ToolsModule.Read))], Ct);
+            Assert.Equal(HttpStatusCode.Forbidden, (await app.AsPerson(Jane).GetAsync("/api/tools", Ct)).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await app.AsPerson(Jane).GetAsync("/api/payroll/tools", Ct)).StatusCode);
+        }
+    }
+
+    [Fact]
+    public async Task The_rights_are_read_on_a_route_of_an_application()
+    {
+        await using var app = await WebTestHost.StartAsync(
+            app => app.MapGet("/api/nowhere/me", (HttpContext http, CancellationToken ct) => http.ReadAccessRightsAsync(ct)).RequireAuthorization(), ct: Ct);
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => app.AsPerson(Jane).GetAsync("/api/nowhere/me", Ct));
+        Assert.Contains("OfApplication", error.Message);
     }
 
     [Fact]
@@ -204,7 +234,7 @@ public sealed class PoliciesTests
         using (scope)
         {
             await projection.ReplaceMembershipsAsync(Jane, [Acme], Ct);
-            await projection.ReplaceUserGrantsAsync(Jane, Acme, [new(ItemsRead.Identity, RequiresSecondFactor: true)], Ct);
+            await projection.ReplaceUserGrantsAsync(Jane, Acme, [new(ItemsRead.Here(), RequiresSecondFactor: true)], Ct);
 
             Assert.Equal(HttpStatusCode.Forbidden, (await app.AsPerson(Jane).GetAsync("/api/orgs/acme/items", Ct)).StatusCode);
             Assert.Equal(HttpStatusCode.Forbidden, (await app.AsPerson(Jane, amr: "pwd").GetAsync("/api/orgs/acme/items", Ct)).StatusCode);
@@ -228,7 +258,7 @@ public sealed class PoliciesTests
             await projection.ReplaceMembershipsAsync(Jane, [Acme], Ct);
             Assert.Equal(AccessErrors.DeniedCode, await (await app.AsPerson(Jane).GetAsync("/api/orgs/acme/items", Ct)).CodeOfAsync(Ct));
 
-            await projection.ReplaceUserGrantsAsync(Jane, Acme, [new(ItemsRead.Identity, RequiresSecondFactor: true)], Ct);
+            await projection.ReplaceUserGrantsAsync(Jane, Acme, [new(ItemsRead.Here(), RequiresSecondFactor: true)], Ct);
             var secondFactor = await app.AsPerson(Jane, amr: "pwd").GetAsync("/api/orgs/acme/items", Ct);
             Assert.Equal(HttpStatusCode.Forbidden, secondFactor.StatusCode);
             Assert.Equal(AccessErrors.SecondFactorRequiredCode, await secondFactor.CodeOfAsync(Ct));
@@ -263,19 +293,19 @@ public sealed class PoliciesTests
         await using var app = await WebTestHost.StartAsync(
             app =>
             {
-                app.MapGroup("/api/orgs/{org}").BelongsTo<ItemsModule>().RequireRequestContext().LoadsNoResource()
+                app.MapGroup("/api/orgs/{org}").OfApplication(Warehouse).BelongsTo<ItemsModule>().RequireRequestContext().LoadsNoResource()
                     .MapGet("/me", (HttpContext http, CancellationToken ct) => http.ReadAccessRightsAsync(ct)).RequireAuthorization();
-                app.MapGet("/api/me", (HttpContext http, CancellationToken ct) => http.ReadAccessRightsAsync(ct)).RequireAuthorization();
-                app.MapGet("/open/me", (HttpContext http, CancellationToken ct) => http.ReadAccessRightsAsync(ct)).AllowAnonymous();
+                app.MapGet("/api/me", (HttpContext http, CancellationToken ct) => http.ReadAccessRightsAsync(ct)).OfApplication(Warehouse).RequireAuthorization();
+                app.MapGet("/open/me", (HttpContext http, CancellationToken ct) => http.ReadAccessRightsAsync(ct)).OfApplication(Warehouse).AllowAnonymous();
             },
             ct: Ct);
         var projection = ProjectionOf(app, out var scope);
         using (scope)
         {
             await projection.ReplaceMembershipsAsync(Jane, [Acme], Ct);
-            await projection.ReplaceUserGrantsAsync(Jane, Acme, [new(ItemsRead.Identity), AccessGrant.Of(PayrollPay)], Ct);
-            await projection.ReplaceAdminGrantsAsync(Jane, [new(ToolsModule.Read.Identity, true)], Ct);
-            await projection.ReplaceClientGrantsAsync(Desktop, Acme, [ItemsRead.Identity], Ct);
+            await projection.ReplaceUserGrantsAsync(Jane, Acme, [new(ItemsRead.Here()), AccessGrant.Of(Warehouse, PayrollPay)], Ct);
+            await projection.ReplaceAdminGrantsAsync(Jane, [new(ToolsModule.Read.Here(), true)], Ct);
+            await projection.ReplaceClientGrantsAsync(Desktop, Acme, [ItemsRead.Here()], Ct);
 
             async Task AssertRightsAsync(HttpClient caller, string route, string[] allowed, string[] awaiting)
             {
@@ -295,7 +325,7 @@ public sealed class PoliciesTests
 
             // Holding nothing is an answer; naming a job, or nobody, is holding nothing; no session is no answer.
             await AssertRightsAsync(app.AsPerson(Guid.NewGuid().ToString("N")), "/api/me", [], []);
-            await projection.ReplaceAdminGrantsAsync("job:install", [new(ToolsModule.Read.Identity)], Ct);
+            await projection.ReplaceAdminGrantsAsync("job:install", [new(ToolsModule.Read.Here())], Ct);
             await AssertRightsAsync(app.AsPerson("job:install"), "/api/me", [], []);
             await AssertRightsAsync(app.GetTestClient(), "/open/me", [], []);
             Assert.Equal(HttpStatusCode.Unauthorized, (await app.GetTestClient().GetAsync("/api/me", Ct)).StatusCode);

@@ -3,8 +3,8 @@ using Stellaegis.Primitives;
 namespace Stellaegis.Access;
 
 /// <summary>
-/// What a subject may do in a space, read at once: what a screen needs to know before it offers a gesture. Each list
-/// holds identities, <c>target.name</c>, in their order.
+/// What a subject may do in one application, in a space, read at once: what a screen of that application needs to know before
+/// it offers a gesture. Each list holds the identities of its operations, <c>target.name</c>, in their order.
 /// </summary>
 /// <param name="Allowed">The operations a decision would allow to this session.</param>
 /// <param name="AwaitingSecondFactor">
@@ -18,24 +18,24 @@ public sealed record AccessRights(IReadOnlyList<string> Allowed, IReadOnlyList<s
 }
 
 /// <summary>
-/// Reads the operations a subject holds in a space, as <see cref="IAccessDecision"/> decides them one by one: admitted
+/// Reads the operations of an application a subject holds in a space, as <see cref="IAccessDecision"/> decides them one by one: admitted
 /// in the space, holding the operation, the client acting on their behalf holding it too. A courtesy to the caller,
 /// never the boundary: the route decides again, on the rights of that moment.
 /// </summary>
 public interface IAccessRights
 {
     /// <summary>
-    /// The rights of an actor, whose subject is read from its form (<see cref="AccessSubject.Of"/>), and whose
+    /// The rights of an actor in <paramref name="application"/>, whose subject is read from its form (<see cref="AccessSubject.Of"/>), and whose
     /// <see cref="Actor.Via"/>, when present, is the client acting on its behalf.
     /// </summary>
-    Task<AccessRights> ReadAsync(Actor actor, Space space, bool secondFactor, CancellationToken cancellationToken = default);
+    Task<AccessRights> ReadAsync(Actor actor, Space space, string application, bool secondFactor, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// The rights of a subject the caller has named, <paramref name="via"/> being the client acting on its behalf, or
+    /// The rights in <paramref name="application"/> of a subject the caller has named, <paramref name="via"/> being the client acting on its behalf, or
     /// <see langword="null"/>, and <paramref name="secondFactor"/> whether the session of the person proved a second
     /// factor. A subject not admitted in the space holds nothing there.
     /// </summary>
-    Task<AccessRights> ReadAsync(AccessSubject subject, AccessSubject? via, Space space, bool secondFactor, CancellationToken cancellationToken = default);
+    Task<AccessRights> ReadAsync(AccessSubject subject, AccessSubject? via, Space space, string application, bool secondFactor, CancellationToken cancellationToken = default);
 }
 
 /// <summary>The rights read from the four stores of the domains.</summary>
@@ -45,18 +45,21 @@ internal sealed class AccessRightsReader(
     IAdminGrantStore adminGrants,
     IClientGrantStore clientGrants) : IAccessRights
 {
-    public Task<AccessRights> ReadAsync(Actor actor, Space space, bool secondFactor, CancellationToken cancellationToken = default)
+    public Task<AccessRights> ReadAsync(Actor actor, Space space, string application, bool secondFactor, CancellationToken cancellationToken = default)
     {
         Guard.NotNull(actor);
-        return ReadAsync(AccessSubject.Of(actor), actor.Via is { } via ? AccessSubject.Of(via) : null, space, secondFactor, cancellationToken);
+        return ReadAsync(AccessSubject.Of(actor), actor.Via is { } via ? AccessSubject.Of(via) : null, space, application, secondFactor, cancellationToken);
     }
 
-    public async Task<AccessRights> ReadAsync(AccessSubject subject, AccessSubject? via, Space space, bool secondFactor, CancellationToken cancellationToken = default)
+    public async Task<AccessRights> ReadAsync(AccessSubject subject, AccessSubject? via, Space space, string application, bool secondFactor, CancellationToken cancellationToken = default)
     {
         Guard.NotNull(subject);
         Guard.NotNull(space);
+        Guard.Satisfies(application, NameRules.IsApplicationCode, $"'{application}' is not a valid application code: {NameRules.ApplicationCodeRule}.");
 
-        var held = await HeldAsync(subject, space, cancellationToken).ConfigureAwait(false);
+        var held = (await HeldAsync(subject, space, cancellationToken).ConfigureAwait(false))
+            .Where(grant => string.Equals(grant.Permission.Application, application, StringComparison.Ordinal))
+            .ToList();
         if (held.Count == 0)
             return AccessRights.None;
 
@@ -64,8 +67,8 @@ internal sealed class AccessRightsReader(
         // whatever its form says, as the decision takes it.
         if (via is not null)
         {
-            var through = (await clientGrants.ListAsync(via.Id, space, cancellationToken).ConfigureAwait(false)).ToHashSet(StringComparer.Ordinal);
-            held = held.Where(grant => through.Contains(grant.Operation)).ToList();
+            var through = (await clientGrants.ListAsync(via.Id, space, cancellationToken).ConfigureAwait(false)).ToHashSet();
+            held = held.Where(grant => through.Contains(grant.Permission)).ToList();
         }
 
         return new AccessRights(
@@ -77,7 +80,7 @@ internal sealed class AccessRightsReader(
     private async Task<IReadOnlyList<AccessGrant>> HeldAsync(AccessSubject subject, Space space, CancellationToken cancellationToken)
     {
         if (subject.Kind == SubjectKind.Client)
-            return (await clientGrants.ListAsync(subject.Id, space, cancellationToken).ConfigureAwait(false)).Select(operation => new AccessGrant(operation)).ToList();
+            return (await clientGrants.ListAsync(subject.Id, space, cancellationToken).ConfigureAwait(false)).Select(permission => new AccessGrant(permission)).ToList();
         if (space.Compartment is not { } compartment)
             return await adminGrants.ListAsync(subject.Id, cancellationToken).ConfigureAwait(false);
         return await memberships.IsMemberAsync(subject.Id, compartment, cancellationToken).ConfigureAwait(false)
@@ -86,5 +89,5 @@ internal sealed class AccessRightsReader(
     }
 
     private static List<string> Identities(IEnumerable<AccessGrant> grants)
-        => grants.Select(grant => grant.Operation).Order(StringComparer.Ordinal).ToList();
+        => grants.Select(grant => grant.Permission.Operation).Order(StringComparer.Ordinal).ToList();
 }

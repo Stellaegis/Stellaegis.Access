@@ -24,7 +24,7 @@ public sealed class AccessClientOptions : StellaegisClientOptions
 
 /// <summary>
 /// Gives the client the bearer token it presents to the decision routes — which Access itself decides, under
-/// <c>decisions.read</c> granted to the client of the resource server in the shared space. The host implements it
+/// <c>decisions.read</c> granted to the client of the resource server in the application it asks about, in the shared space. The host implements it
 /// over its own way of obtaining one, the client credentials of <c>Stellaegis.Issuer.Client</c> usually:
 /// <code>
 /// services.AddSingleton&lt;IAccessClientTokenProvider&gt;(provider => new M2MAccessToken(provider.GetRequiredService&lt;M2MTokenProvider&gt;()));
@@ -42,10 +42,9 @@ public interface IAccessClientTokenProvider
 /// <c>users/decide</c>, a person in the shared space to <c>admins/decide</c>, a client to <c>clients/decide</c>.
 /// A 204 is a yes; a 403 carrying a code of <see cref="AccessErrors"/> is the refusal, with that error; anything else
 /// is no decision, and throws <see cref="HttpRequestException"/> — a 401 of the client's own token included, which is a
-/// fault of the installation, never a refusal of the person. ⚠ A client not granted <c>decisions.read</c> is refused
-/// by Access with the same codes, and reads as a refusal of every person: it fails closed, and the log of Access says
-/// whom it refused. The question for a person carries whether the
-/// session proved a second factor.
+/// fault of the installation, never a refusal of the person, as is <see cref="AccessErrors.AskerDenied"/>, answered to a
+/// service that does not hold <c>decisions.read</c> in the application it asks about. The question for a person carries
+/// whether the session proved a second factor.
 /// <para>
 /// The rights read at once go to <c>users/rights</c>, <c>admins/rights</c> and <c>clients/rights</c>, under the port of
 /// the core too, and are never cached: a 200 is the answer, empty lists included, and anything else throws.
@@ -56,24 +55,24 @@ public sealed class HttpAccessDecision(HttpClient http, IServiceProvider service
     private readonly IAccessClientTokenProvider? _tokens = Guard.NotNull(services).GetService<IAccessClientTokenProvider>();
 
     /// <inheritdoc/>
-    public ValueTask<Result> DecideAsync(Actor actor, Space space, Operation operation, bool secondFactor, CancellationToken cancellationToken = default)
+    public ValueTask<Result> DecideAsync(Actor actor, Space space, Permission permission, bool secondFactor, CancellationToken cancellationToken = default)
     {
         Guard.NotNull(actor);
-        return DecideAsync(AccessSubject.Of(actor), actor.Via is { } via ? AccessSubject.Of(via) : null, space, operation, secondFactor, cancellationToken);
+        return DecideAsync(AccessSubject.Of(actor), actor.Via is { } via ? AccessSubject.Of(via) : null, space, permission, secondFactor, cancellationToken);
     }
 
     /// <inheritdoc/>
-    public async ValueTask<Result> DecideAsync(AccessSubject subject, AccessSubject? via, Space space, Operation operation, bool secondFactor, CancellationToken cancellationToken = default)
+    public async ValueTask<Result> DecideAsync(AccessSubject subject, AccessSubject? via, Space space, Permission permission, bool secondFactor, CancellationToken cancellationToken = default)
     {
         Guard.NotNull(subject);
         Guard.NotNull(space);
-        Guard.NotNull(operation);
+        Guard.NotNull(permission);
 
         var (route, body) = subject.Kind == SubjectKind.Client
-            ? ("clients/decide", (object)new ClientQuestion(subject.Id, space.ToSegment(), operation.Identity, via?.Id))
+            ? ("clients/decide", (object)new ClientQuestion(subject.Id, space.ToSegment(), permission.Application, permission.Operation, via?.Id))
             : space.Compartment is { } compartment
-                ? ("users/decide", new UserQuestion(subject.Id, compartment.Value, operation.Identity, via?.Id, secondFactor))
-                : ("admins/decide", new AdminQuestion(subject.Id, operation.Identity, via?.Id, secondFactor));
+                ? ("users/decide", new UserQuestion(subject.Id, compartment.Value, permission.Application, permission.Operation, via?.Id, secondFactor))
+                : ("admins/decide", new AdminQuestion(subject.Id, permission.Application, permission.Operation, via?.Id, secondFactor));
 
         using var response = await AskAsync(route, body, cancellationToken).ConfigureAwait(false);
         if (response.StatusCode == HttpStatusCode.NoContent)
@@ -85,23 +84,23 @@ public sealed class HttpAccessDecision(HttpClient http, IServiceProvider service
     }
 
     /// <inheritdoc/>
-    public Task<AccessRights> ReadAsync(Actor actor, Space space, bool secondFactor, CancellationToken cancellationToken = default)
+    public Task<AccessRights> ReadAsync(Actor actor, Space space, string application, bool secondFactor, CancellationToken cancellationToken = default)
     {
         Guard.NotNull(actor);
-        return ReadAsync(AccessSubject.Of(actor), actor.Via is { } via ? AccessSubject.Of(via) : null, space, secondFactor, cancellationToken);
+        return ReadAsync(AccessSubject.Of(actor), actor.Via is { } via ? AccessSubject.Of(via) : null, space, application, secondFactor, cancellationToken);
     }
 
     /// <inheritdoc/>
-    public async Task<AccessRights> ReadAsync(AccessSubject subject, AccessSubject? via, Space space, bool secondFactor, CancellationToken cancellationToken = default)
+    public async Task<AccessRights> ReadAsync(AccessSubject subject, AccessSubject? via, Space space, string application, bool secondFactor, CancellationToken cancellationToken = default)
     {
         Guard.NotNull(subject);
         Guard.NotNull(space);
 
         var (route, body) = subject.Kind == SubjectKind.Client
-            ? ("clients/rights", (object)new ClientRights(subject.Id, space.ToSegment(), via?.Id))
+            ? ("clients/rights", (object)new ClientRights(subject.Id, space.ToSegment(), application, via?.Id))
             : space.Compartment is { } compartment
-                ? ("users/rights", new UserRights(subject.Id, compartment.Value, via?.Id, secondFactor))
-                : ("admins/rights", new AdminRights(subject.Id, via?.Id, secondFactor));
+                ? ("users/rights", new UserRights(subject.Id, compartment.Value, application, via?.Id, secondFactor))
+                : ("admins/rights", new AdminRights(subject.Id, application, via?.Id, secondFactor));
 
         using var response = await AskAsync(route, body, cancellationToken).ConfigureAwait(false);
         if (response.StatusCode != HttpStatusCode.OK)
@@ -132,17 +131,17 @@ public sealed class HttpAccessDecision(HttpClient http, IServiceProvider service
         AccessErrors.NotMember, AccessErrors.Denied, AccessErrors.ViaDenied, AccessErrors.SecondFactorRequired,
     }.ToDictionary(refusal => refusal.Code, StringComparer.Ordinal);
 
-    private sealed record UserQuestion(string Subject, string Compartment, string Operation, string? Via, bool SecondFactor);
+    private sealed record UserQuestion(string Subject, string Compartment, string Application, string Operation, string? Via, bool SecondFactor);
 
-    private sealed record AdminQuestion(string Subject, string Operation, string? Via, bool SecondFactor);
+    private sealed record AdminQuestion(string Subject, string Application, string Operation, string? Via, bool SecondFactor);
 
-    private sealed record ClientQuestion(string Subject, string Space, string Operation, string? Via);
+    private sealed record ClientQuestion(string Subject, string Space, string Application, string Operation, string? Via);
 
-    private sealed record UserRights(string Subject, string Compartment, string? Via, bool SecondFactor);
+    private sealed record UserRights(string Subject, string Compartment, string Application, string? Via, bool SecondFactor);
 
-    private sealed record AdminRights(string Subject, string? Via, bool SecondFactor);
+    private sealed record AdminRights(string Subject, string Application, string? Via, bool SecondFactor);
 
-    private sealed record ClientRights(string Subject, string Space, string? Via);
+    private sealed record ClientRights(string Subject, string Space, string Application, string? Via);
 }
 
 /// <summary>Registers the decision over HTTP, with its cache.</summary>

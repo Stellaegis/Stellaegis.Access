@@ -6,7 +6,7 @@ namespace Stellaegis.Access;
 
 /// <summary>
 /// The identity of the access module, <c>access</c>: what its routes belong to, and what the application declares
-/// it as. The module is the decision point: an actor, a space, an operation — yes or no. It holds the effective
+/// it as. The module is the decision point: an actor, a space, an operation of an application — yes or no. It holds the effective
 /// rights a registry projects into it and decides on them; it knows neither accounts, nor tokens, nor roles. It
 /// has no compartments: one set of rights serves the whole application, keyed by the space each right is granted
 /// in.
@@ -27,7 +27,10 @@ public sealed class AccessModule : IStellaegisModule
 /// <summary>The operations of the access module, which its routes are labelled with.</summary>
 public static class AccessOperations
 {
-    /// <summary>Asking a decision — the three routes a resource server apart calls, <c>decisions.read</c>.</summary>
+    /// <summary>
+    /// Asking decisions about an application, <c>decisions.read</c>: a resource server apart is granted it <b>in the
+    /// application it asks about</b>, <c>invoicing:decisions.read</c>, in the shared space.
+    /// </summary>
     public static readonly Operation DecisionsRead = new("decisions", "read", OperationKind.Read);
 
     /// <summary>Reading the rights projected for a subject, <c>grants.read</c>.</summary>

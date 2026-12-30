@@ -45,17 +45,23 @@ public sealed class SqlServerStoreTests(SqlServerFixture database) : AccessStore
     [InlineData("insert into authz.memberships (subject, compartment) values (N' x', N'acme')", "ck_memberships_subject")]
     [InlineData("insert into authz.memberships (subject, compartment) values (N'x ', N'acme')", "ck_memberships_subject")]
     [InlineData("insert into authz.memberships (subject, compartment) values (N'', N'acme')", "ck_memberships_subject")]
-    [InlineData("insert into authz.user_grants (subject, compartment, operation, requires_second_factor) values (N'x', N'acme', N'items-read', 0)", "ck_user_grants_operation")]
-    [InlineData("insert into authz.user_grants (subject, compartment, operation, requires_second_factor) values (N'x', N'acme', N'items', 0)", "ck_user_grants_operation")]
-    [InlineData("insert into authz.user_grants (subject, compartment, operation, requires_second_factor) values (N'x', N'acme', N'items__a.read', 0)", "ck_user_grants_operation")]
-    [InlineData("insert into authz.user_grants (subject, compartment, operation, requires_second_factor) values (N'x', N'acme', N'Items.read', 0)", "ck_user_grants_operation")]
-    [InlineData("insert into authz.user_grants (subject, compartment, operation, requires_second_factor) values (N'x', N'Acme', N'items.read', 0)", "ck_user_grants_compartment")]
-    [InlineData("insert into authz.admin_grants (subject, operation, requires_second_factor) values (N'x', N'a.b.c', 0)", "ck_admin_grants_operation")]
-    [InlineData("insert into authz.user_grants (subject, compartment, operation) values (N'x', N'acme', N'items.read')", "requires_second_factor")]
-    [InlineData("insert into authz.admin_grants (subject, operation, requires_second_factor) values (N'x', N'items.read', null)", "requires_second_factor")]
-    [InlineData("insert into authz.client_grants (subject, space, operation) values (N'inventory', N'Shared', N'users.read')", "ck_client_grants_space")]
-    [InlineData("insert into authz.client_grants (subject, space, operation) values (N'inventory', N'_other', N'users.read')", "ck_client_grants_space")]
-    [InlineData("insert into authz.client_grants (subject, space, operation) values (N'inventory', N'_SHARED', N'users.read')", "ck_client_grants_space")]
+    [InlineData("insert into authz.user_grants (subject, compartment, application, operation, requires_second_factor) values (N'x', N'acme', N'warehouse', N'items-read', 0)", "ck_user_grants_operation")]
+    [InlineData("insert into authz.user_grants (subject, compartment, application, operation, requires_second_factor) values (N'x', N'acme', N'warehouse', N'items', 0)", "ck_user_grants_operation")]
+    [InlineData("insert into authz.user_grants (subject, compartment, application, operation, requires_second_factor) values (N'x', N'acme', N'warehouse', N'items__a.read', 0)", "ck_user_grants_operation")]
+    [InlineData("insert into authz.user_grants (subject, compartment, application, operation, requires_second_factor) values (N'x', N'acme', N'warehouse', N'Items.read', 0)", "ck_user_grants_operation")]
+    [InlineData("insert into authz.user_grants (subject, compartment, application, operation, requires_second_factor) values (N'x', N'Acme', N'warehouse', N'items.read', 0)", "ck_user_grants_compartment")]
+    [InlineData("insert into authz.admin_grants (subject, application, operation, requires_second_factor) values (N'x', N'warehouse', N'a.b.c', 0)", "ck_admin_grants_operation")]
+    [InlineData("insert into authz.user_grants (subject, compartment, application, operation) values (N'x', N'acme', N'warehouse', N'items.read')", "requires_second_factor")]
+    [InlineData("insert into authz.admin_grants (subject, application, operation, requires_second_factor) values (N'x', N'warehouse', N'items.read', null)", "requires_second_factor")]
+    [InlineData("insert into authz.client_grants (subject, space, application, operation) values (N'inventory', N'Shared', N'warehouse', N'users.read')", "ck_client_grants_space")]
+    [InlineData("insert into authz.client_grants (subject, space, application, operation) values (N'inventory', N'_other', N'warehouse', N'users.read')", "ck_client_grants_space")]
+    [InlineData("insert into authz.client_grants (subject, space, application, operation) values (N'inventory', N'_SHARED', N'warehouse', N'users.read')", "ck_client_grants_space")]
+    [InlineData("insert into authz.admin_grants (subject, application, operation, requires_second_factor) values (N'x', N'Warehouse', N'items.read', 0)", "ck_admin_grants_application")]
+    [InlineData("insert into authz.admin_grants (subject, application, operation, requires_second_factor) values (N'x', N'ware-house', N'items.read', 0)", "ck_admin_grants_application")]
+    [InlineData("insert into authz.admin_grants (subject, application, operation, requires_second_factor) values (N'x', N'wh', N'items.read', 0)", "ck_admin_grants_application")]
+    [InlineData("insert into authz.admin_grants (subject, application, operation, requires_second_factor) values (N'x', N'my_app', N'items.read', 0)", "ck_admin_grants_application")]
+    [InlineData("insert into authz.admin_grants (subject, application, operation, requires_second_factor) values (N'x', N'', N'items.read', 0)", "ck_admin_grants_application")]
+    [InlineData("insert into authz.admin_grants (subject, operation, requires_second_factor) values (N'x', N'items.read', 0)", "application")]
     public async Task The_schema_refuses_what_the_decision_would_never_match(string sql, string broken)
     {
         _database.SkipWhenUnavailable();
@@ -96,7 +102,7 @@ public sealed class SqlServerStoreTests(SqlServerFixture database) : AccessStore
     public void The_declaration_runs_on_SqlServer_with_its_own_script()
     {
         Assert.Equal(DatabaseEngine.SqlServer, AccessDatabase.Value.Engine);
-        Assert.Equal(["0001_authz.sql"], AccessDatabase.Value.Scripts.Select(script => script.FileName));
+        Assert.Equal(["0001_authz.sql", "0002_authz.sql"], AccessDatabase.Value.Scripts.Select(script => script.FileName));
         Assert.Contains("collate Latin1_General_100_BIN2", AccessDatabase.Value.Scripts[0].Sql);
     }
 }

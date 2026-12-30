@@ -35,6 +35,9 @@ public sealed class PostgreSqlFixture : IAccessDatabaseFixture
     public string AppConnectionString { get; private set; } = string.Empty;
 
     /// <inheritdoc/>
+    public DatabaseUpdate? Updated { get; private set; }
+
+    /// <inheritdoc/>
     public string? Unavailable { get; private set; }
 
     /// <inheritdoc/>
@@ -84,7 +87,14 @@ public sealed class PostgreSqlFixture : IAccessDatabaseFixture
                 await reset.ExecuteNonQueryAsync();
             }
 
+            // The schema as the packages before 7.0.0 left it, holding rights, then the update an installation runs.
+            var before = ModuleDatabase.PostgreSql<AccessModule>(AccessDatabase.Schema).WithScripts([AccessDatabase.Value.Scripts[0]]);
+            await DatabaseLifecycle.InstallAsync([before], Fixtures.Frame, (_, ct) => OpenAsync(asApplication: false, ct), AppRole, Actor.Job("tests"));
+            await using (var installer = await OpenAsync(asApplication: false, CancellationToken.None))
+                await DatabaseUpdate.FillAsync(installer);
             await DatabaseLifecycle.InstallAsync([AccessDatabase.Value], Fixtures.Frame, (_, ct) => OpenAsync(asApplication: false, ct), AppRole, Actor.Job("tests"));
+            await using (var installer = await OpenAsync(asApplication: false, CancellationToken.None))
+                Updated = await DatabaseUpdate.ReadAsync(installer);
         }
         catch (NpgsqlException e)
         {

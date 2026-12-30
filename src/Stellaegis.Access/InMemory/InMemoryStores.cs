@@ -9,14 +9,14 @@ public sealed class InMemoryAccessData
     /// <summary>The memberships: subject → compartments.</summary>
     internal ConcurrentDictionary<string, HashSet<Compartment>> Memberships { get; } = new(StringComparer.Ordinal);
 
-    /// <summary>The user grants: (subject, compartment) → operation identity → whether it requires a second factor.</summary>
-    internal ConcurrentDictionary<(string Subject, Compartment Compartment), Dictionary<string, bool>> UserGrants { get; } = new();
+    /// <summary>The user grants: (subject, compartment) → permission → whether it requires a second factor.</summary>
+    internal ConcurrentDictionary<(string Subject, Compartment Compartment), Dictionary<Permission, bool>> UserGrants { get; } = new();
 
-    /// <summary>The admin grants: subject → operation identity → whether it requires a second factor.</summary>
-    internal ConcurrentDictionary<string, Dictionary<string, bool>> AdminGrants { get; } = new(StringComparer.Ordinal);
+    /// <summary>The admin grants: subject → permission → whether it requires a second factor.</summary>
+    internal ConcurrentDictionary<string, Dictionary<Permission, bool>> AdminGrants { get; } = new(StringComparer.Ordinal);
 
-    /// <summary>The client grants: (client, space) → operation identities.</summary>
-    internal ConcurrentDictionary<(string Client, Space Space), HashSet<string>> ClientGrants { get; } = new();
+    /// <summary>The client grants: (client, space) → permissions.</summary>
+    internal ConcurrentDictionary<(string Client, Space Space), HashSet<Permission>> ClientGrants { get; } = new();
 
     /// <summary>Removes every right and membership.</summary>
     public void Clear()
@@ -27,10 +27,10 @@ public sealed class InMemoryAccessData
         ClientGrants.Clear();
     }
 
-    internal static HashSet<string> Set(IReadOnlyCollection<string> values) => new(values, StringComparer.Ordinal);
+    internal static HashSet<Permission> Set(IReadOnlyCollection<Permission> values) => [.. values];
 
-    internal static Dictionary<string, bool> Map(IReadOnlyCollection<AccessGrant> grants)
-        => AccessGrant.Merge(grants).ToDictionary(grant => grant.Operation, grant => grant.RequiresSecondFactor, StringComparer.Ordinal);
+    internal static Dictionary<Permission, bool> Map(IReadOnlyCollection<AccessGrant> grants)
+        => AccessGrant.Merge(grants).ToDictionary(grant => grant.Permission, grant => grant.RequiresSecondFactor);
 }
 
 internal sealed class InMemoryMembershipStore(InMemoryAccessData data) : IMembershipStore
@@ -83,8 +83,8 @@ internal sealed class InMemoryMembershipStore(InMemoryAccessData data) : IMember
 
 internal sealed class InMemoryUserGrantStore(InMemoryAccessData data) : IUserGrantStore
 {
-    public Task<AccessGrant?> FindAsync(string subject, Compartment compartment, string operation, CancellationToken cancellationToken = default)
-        => Task.FromResult(data.UserGrants.TryGetValue((subject, compartment), out var map) ? Grants.Find(map, operation) : null);
+    public Task<AccessGrant?> FindAsync(string subject, Compartment compartment, Permission permission, CancellationToken cancellationToken = default)
+        => Task.FromResult(data.UserGrants.TryGetValue((subject, compartment), out var map) ? Grants.Find(map, permission) : null);
 
     public Task<IReadOnlyList<AccessGrant>> ListAsync(string subject, Compartment compartment, CancellationToken cancellationToken = default)
         => Task.FromResult<IReadOnlyList<AccessGrant>>(data.UserGrants.TryGetValue((subject, compartment), out var map) ? Grants.Snapshot(map) : []);
@@ -115,8 +115,8 @@ internal sealed class InMemoryUserGrantStore(InMemoryAccessData data) : IUserGra
 
 internal sealed class InMemoryAdminGrantStore(InMemoryAccessData data) : IAdminGrantStore
 {
-    public Task<AccessGrant?> FindAsync(string subject, string operation, CancellationToken cancellationToken = default)
-        => Task.FromResult(data.AdminGrants.TryGetValue(subject, out var map) ? Grants.Find(map, operation) : null);
+    public Task<AccessGrant?> FindAsync(string subject, Permission permission, CancellationToken cancellationToken = default)
+        => Task.FromResult(data.AdminGrants.TryGetValue(subject, out var map) ? Grants.Find(map, permission) : null);
 
     public Task<bool> HasAnyAsync(string subject, CancellationToken cancellationToken = default)
         => Task.FromResult(data.AdminGrants.TryGetValue(subject, out var map) && Grants.Any(map));
@@ -142,21 +142,21 @@ internal sealed class InMemoryAdminGrantStore(InMemoryAccessData data) : IAdminG
 
 internal sealed class InMemoryClientGrantStore(InMemoryAccessData data) : IClientGrantStore
 {
-    public Task<bool> HoldsAsync(string clientId, Space space, string operation, CancellationToken cancellationToken = default)
-        => Task.FromResult(data.ClientGrants.TryGetValue((clientId, space), out var set) && Sets.Contains(set, operation));
+    public Task<bool> HoldsAsync(string clientId, Space space, Permission permission, CancellationToken cancellationToken = default)
+        => Task.FromResult(data.ClientGrants.TryGetValue((clientId, space), out var set) && Sets.Contains(set, permission));
 
     public Task<bool> HasAnyAsync(string clientId, Space space, CancellationToken cancellationToken = default)
         => Task.FromResult(data.ClientGrants.TryGetValue((clientId, space), out var set) && Sets.Any(set));
 
-    public Task<IReadOnlyList<string>> ListAsync(string clientId, Space space, CancellationToken cancellationToken = default)
-        => Task.FromResult<IReadOnlyList<string>>(data.ClientGrants.TryGetValue((clientId, space), out var set) ? Sets.Snapshot(set) : []);
+    public Task<IReadOnlyList<Permission>> ListAsync(string clientId, Space space, CancellationToken cancellationToken = default)
+        => Task.FromResult<IReadOnlyList<Permission>>(data.ClientGrants.TryGetValue((clientId, space), out var set) ? Sets.Snapshot(set) : []);
 
-    public Task ReplaceAsync(string clientId, Space space, IReadOnlyCollection<string> operations, CancellationToken cancellationToken = default)
+    public Task ReplaceAsync(string clientId, Space space, IReadOnlyCollection<Permission> permissions, CancellationToken cancellationToken = default)
     {
-        if (operations.Count == 0)
+        if (permissions.Count == 0)
             data.ClientGrants.TryRemove((clientId, space), out _);
         else
-            data.ClientGrants[(clientId, space)] = InMemoryAccessData.Set(operations);
+            data.ClientGrants[(clientId, space)] = InMemoryAccessData.Set(permissions);
         return Task.CompletedTask;
     }
 
@@ -175,46 +175,46 @@ internal sealed class InMemoryClientGrantStore(InMemoryAccessData data) : IClien
     }
 }
 
-/// <summary>Reads of a set of operation identities under its lock, the set being replaced whole by a projection.</summary>
+/// <summary>Reads of a set of permissions under its lock, the set being replaced whole by a projection.</summary>
 internal static class Sets
 {
-    public static bool Contains(HashSet<string> set, string operation)
+    public static bool Contains(HashSet<Permission> set, Permission permission)
     {
         lock (set)
-            return set.Contains(operation);
+            return set.Contains(permission);
     }
 
-    public static bool Any(HashSet<string> set)
+    public static bool Any(HashSet<Permission> set)
     {
         lock (set)
             return set.Count > 0;
     }
 
-    public static List<string> Snapshot(HashSet<string> set)
+    public static List<Permission> Snapshot(HashSet<Permission> set)
     {
         lock (set)
-            return set.Order(StringComparer.Ordinal).ToList();
+            return set.OrderBy(permission => permission.Application, StringComparer.Ordinal).ThenBy(permission => permission.Operation, StringComparer.Ordinal).ToList();
     }
 }
 
 /// <summary>Reads of the grants of a person under their lock, the map being replaced whole by a projection.</summary>
 internal static class Grants
 {
-    public static AccessGrant? Find(Dictionary<string, bool> map, string operation)
+    public static AccessGrant? Find(Dictionary<Permission, bool> map, Permission permission)
     {
         lock (map)
-            return map.TryGetValue(operation, out var requires) ? new AccessGrant(operation, requires) : null;
+            return map.TryGetValue(permission, out var requires) ? new AccessGrant(permission, requires) : null;
     }
 
-    public static bool Any(Dictionary<string, bool> map)
+    public static bool Any(Dictionary<Permission, bool> map)
     {
         lock (map)
             return map.Count > 0;
     }
 
-    public static List<AccessGrant> Snapshot(Dictionary<string, bool> map)
+    public static List<AccessGrant> Snapshot(Dictionary<Permission, bool> map)
     {
         lock (map)
-            return map.OrderBy(pair => pair.Key, StringComparer.Ordinal).Select(pair => new AccessGrant(pair.Key, pair.Value)).ToList();
+            return map.OrderBy(pair => pair.Key.Application, StringComparer.Ordinal).ThenBy(pair => pair.Key.Operation, StringComparer.Ordinal).Select(pair => new AccessGrant(pair.Key, pair.Value)).ToList();
     }
 }

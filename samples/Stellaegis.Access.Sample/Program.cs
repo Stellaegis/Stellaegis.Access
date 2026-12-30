@@ -33,7 +33,7 @@ builder.Services.AddStellaegisRequestContext(context => context.ActorFrom(Caller
 builder.Services.AddStellaegisModule(InventoryModule.Declaration);
 
 // Access in process on PostgreSQL (Stellaegis:Access:PostgreSQL), as the rights system of this host: every policy
-// named after an operation is answered by a decision on the actor, the space and the operation of the request.
+// named after a permission is answered by a decision on the actor, the space and the operation of the request.
 builder.Services.AddStellaegisAccessPostgreSQL(builder.Configuration);
 builder.Services.AddStellaegisAccessPolicies();
 
@@ -52,15 +52,14 @@ app.UseAuthorization();
 
 app.MapDemoTokenEndpoint();
 
-// Every group under one convention: a policy per operation, which Access answers.
-app.MapGroup("/api").MapInventoryEndpoints()
-    .RequireAuthorizationPerOperation(operation => operation.ToString());
-app.MapGroup("/api/admin").MapInventoryAdminEndpoints()
-    .RequireAuthorizationPerOperation(operation => operation.ToString());
-app.MapGroup("/api").MapAccessDecisionEndpoints()
-    .RequireAuthorizationPerOperation(operation => operation.ToString());
-app.MapGroup("/api").MapAccessProjectionEndpoints()
-    .RequireAuthorizationPerOperation(operation => operation.ToString());
+// Each group says which application it belongs to, under one convention: a policy per permission, which Access answers.
+app.MapGroup("/api").OfApplication(SampleApplications.Inventory).MapInventoryEndpoints()
+    .RequireAuthorizationPerPermission();
+app.MapGroup("/api/admin").OfApplication(SampleApplications.Inventory).MapInventoryAdminEndpoints()
+    .RequireAuthorizationPerPermission();
+app.MapGroup("/api").MapAccessDecisionEndpoints();   // who may ask depends on the question: Access decides it itself
+app.MapGroup("/api").OfApplication(SampleApplications.Base).MapAccessProjectionEndpoints()
+    .RequireAuthorizationPerPermission();
 
 app.Run();
 return 0;

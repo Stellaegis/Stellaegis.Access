@@ -15,14 +15,14 @@ public sealed class ProjectionTests
     {
         using var host = new TestHost();
         await host.Projection.ReplaceMembershipsAsync(Jane, [Acme, Globex], Ct);
-        await host.Projection.ReplaceUserGrantsAsync(Jane, Acme, [new(ItemsRead.Identity), new(ItemsWrite.Identity)], Ct);
+        await host.Projection.ReplaceUserGrantsAsync(Jane, Acme, [new(ItemsRead.Here()), new(ItemsWrite.Here())], Ct);
         Assert.Equal([Acme, Globex], await host.Services.GetRequiredService<IMembershipStore>().ListAsync(Jane, Ct));
-        Assert.Equal(["items.read", "items.write"], (await host.Services.GetRequiredService<IUserGrantStore>().ListAsync(Jane, Acme, Ct)).Select(grant => grant.Operation));
+        Assert.Equal(["items.read", "items.write"], (await host.Services.GetRequiredService<IUserGrantStore>().ListAsync(Jane, Acme, Ct)).Select(grant => grant.Permission.Operation));
 
         await host.Projection.ReplaceUserGrantsAsync(Jane, Acme, [], Ct);
         await host.Projection.ReplaceMembershipsAsync(Jane, [], Ct);
 
-        Assert.Empty((await host.Services.GetRequiredService<IUserGrantStore>().ListAsync(Jane, Acme, Ct)).Select(grant => grant.Operation));
+        Assert.Empty((await host.Services.GetRequiredService<IUserGrantStore>().ListAsync(Jane, Acme, Ct)).Select(grant => grant.Permission.Operation));
         Assert.Empty(await host.Services.GetRequiredService<IMembershipStore>().ListAsync(Jane, Ct));
         Assert.Empty(host.Data.UserGrants);
         Assert.Empty(host.Data.Memberships);
@@ -32,11 +32,11 @@ public sealed class ProjectionTests
     public async Task A_snapshot_replaces_rather_than_adds()
     {
         using var host = new TestHost();
-        await host.Projection.ReplaceAdminGrantsAsync(Jane, [new(ItemsRead.Identity), new(ItemsWrite.Identity)], Ct);
-        await host.Projection.ReplaceAdminGrantsAsync(Jane, [new(UsersRead.Identity)], Ct);
+        await host.Projection.ReplaceAdminGrantsAsync(Jane, [new(ItemsRead.Here()), new(ItemsWrite.Here())], Ct);
+        await host.Projection.ReplaceAdminGrantsAsync(Jane, [new(UsersRead.Here())], Ct);
 
-        Assert.Equal(["users.read"], (await host.Services.GetRequiredService<IAdminGrantStore>().ListAsync(Jane, Ct)).Select(grant => grant.Operation));
-        Assert.Null(await host.Services.GetRequiredService<IAdminGrantStore>().FindAsync(Jane, ItemsRead.Identity, Ct));
+        Assert.Equal(["users.read"], (await host.Services.GetRequiredService<IAdminGrantStore>().ListAsync(Jane, Ct)).Select(grant => grant.Permission.Operation));
+        Assert.Null(await host.Services.GetRequiredService<IAdminGrantStore>().FindAsync(Jane, ItemsRead.Here(), Ct));
     }
 
     [Fact]
@@ -44,20 +44,20 @@ public sealed class ProjectionTests
     {
         using var host = new TestHost();
         await host.Projection.ReplaceMembershipsAsync(Jane, [Acme, Globex], Ct);
-        await host.Projection.ReplaceUserGrantsAsync(Jane, Acme, [new(ItemsRead.Identity)], Ct);
-        await host.Projection.ReplaceUserGrantsAsync(Jane, Globex, [new(ItemsRead.Identity)], Ct);
-        await host.Projection.ReplaceClientGrantsAsync(Desktop, Acme, [ItemsRead.Identity], Ct);
-        await host.Projection.ReplaceClientGrantsAsync(Inventory, Space.Shared, [UsersRead.Identity], Ct);
+        await host.Projection.ReplaceUserGrantsAsync(Jane, Acme, [new(ItemsRead.Here())], Ct);
+        await host.Projection.ReplaceUserGrantsAsync(Jane, Globex, [new(ItemsRead.Here())], Ct);
+        await host.Projection.ReplaceClientGrantsAsync(Desktop, Acme, [ItemsRead.Here()], Ct);
+        await host.Projection.ReplaceClientGrantsAsync(Inventory, Space.Shared, [UsersRead.Here()], Ct);
 
         await host.Projection.RemoveCompartmentAsync(Acme, Ct);
 
         Assert.Equal([Globex], await host.Services.GetRequiredService<IMembershipStore>().ListAsync(Jane, Ct));
-        Assert.Empty((await host.Services.GetRequiredService<IUserGrantStore>().ListAsync(Jane, Acme, Ct)).Select(grant => grant.Operation));
-        Assert.Equal(["items.read"], (await host.Services.GetRequiredService<IUserGrantStore>().ListAsync(Jane, Globex, Ct)).Select(grant => grant.Operation));
+        Assert.Empty((await host.Services.GetRequiredService<IUserGrantStore>().ListAsync(Jane, Acme, Ct)).Select(grant => grant.Permission.Operation));
+        Assert.Equal(["items.read"], (await host.Services.GetRequiredService<IUserGrantStore>().ListAsync(Jane, Globex, Ct)).Select(grant => grant.Permission.Operation));
         Assert.False(await host.Services.GetRequiredService<IClientGrantStore>().HasAnyAsync(Desktop, Acme, Ct));
         Assert.True(await host.Services.GetRequiredService<IClientGrantStore>().HasAnyAsync(Inventory, Space.Shared, Ct));
-        Assert.True((await host.Decision.DecideAsync(JaneActor, Globex, ItemsRead, secondFactor: false, Ct)).IsSuccess);
-        Assert.True((await host.Decision.DecideAsync(JaneActor, Acme, ItemsRead, secondFactor: false, Ct)).IsFailure);
+        Assert.True((await host.Decision.DecideAsync(JaneActor, Globex, ItemsRead.Here(), secondFactor: false, Ct)).IsSuccess);
+        Assert.True((await host.Decision.DecideAsync(JaneActor, Acme, ItemsRead.Here(), secondFactor: false, Ct)).IsFailure);
     }
 
     [Fact]
@@ -65,10 +65,10 @@ public sealed class ProjectionTests
     {
         using var host = new TestHost();
         await host.Projection.ReplaceMembershipsAsync(Jane, [Acme], Ct);
-        await host.Projection.ReplaceUserGrantsAsync(Jane, Acme, [new(ItemsRead.Identity)], Ct);
-        await host.Projection.ReplaceAdminGrantsAsync(Jane, [new(UsersRead.Identity)], Ct);
-        await host.Projection.ReplaceClientGrantsAsync(Desktop, Acme, [ItemsRead.Identity], Ct);
-        await host.Projection.ReplaceClientGrantsAsync(Desktop, Space.Shared, [ItemsRead.Identity], Ct);
+        await host.Projection.ReplaceUserGrantsAsync(Jane, Acme, [new(ItemsRead.Here())], Ct);
+        await host.Projection.ReplaceAdminGrantsAsync(Jane, [new(UsersRead.Here())], Ct);
+        await host.Projection.ReplaceClientGrantsAsync(Desktop, Acme, [ItemsRead.Here()], Ct);
+        await host.Projection.ReplaceClientGrantsAsync(Desktop, Space.Shared, [ItemsRead.Here()], Ct);
 
         await host.Projection.RemoveSubjectAsync(AccessSubject.Person(Jane), Ct);
         await host.Projection.RemoveSubjectAsync(AccessSubject.Client(Desktop), Ct);
@@ -84,9 +84,9 @@ public sealed class ProjectionTests
     {
         using var host = new TestHost();
         await host.Projection.ReplaceMembershipsAsync(Jane, [Acme], Ct);
-        await host.Projection.ReplaceUserGrantsAsync(Jane, Acme, [new(ItemsRead.Identity)], Ct);
-        await host.Projection.ReplaceAdminGrantsAsync(Jane, [new(UsersRead.Identity)], Ct);
-        await host.Projection.ReplaceClientGrantsAsync(Desktop, Acme, [ItemsRead.Identity], Ct);
+        await host.Projection.ReplaceUserGrantsAsync(Jane, Acme, [new(ItemsRead.Here())], Ct);
+        await host.Projection.ReplaceAdminGrantsAsync(Jane, [new(UsersRead.Here())], Ct);
+        await host.Projection.ReplaceClientGrantsAsync(Desktop, Acme, [ItemsRead.Here()], Ct);
         await host.Projection.RemoveCompartmentAsync(Globex, Ct);
         await host.Projection.RemoveSubjectAsync(AccessSubject.Client(Desktop), Ct);
 
@@ -108,29 +108,28 @@ public sealed class ProjectionTests
     }
 
     [Fact]
-    public async Task A_malformed_operation_identity_is_refused_not_stored()
+    public async Task A_right_is_kept_in_the_application_it_names()
     {
         using var host = new TestHost();
+        var elsewhere = Permission.Of(Payroll, ItemsRead);
+        await host.Projection.ReplaceMembershipsAsync(Jane, [Acme], Ct);
+        await host.Projection.ReplaceUserGrantsAsync(Jane, Acme, [new(elsewhere, RequiresSecondFactor: true), new(ItemsRead.Here())], Ct);
 
-        await Assert.ThrowsAsync<ArgumentException>(() => host.Projection.ReplaceUserGrantsAsync(Jane, Acme, [new("items-read")], Ct));
-        await Assert.ThrowsAsync<ArgumentException>(() => host.Projection.ReplaceAdminGrantsAsync(Jane, [new("read", true)], Ct));
-        await Assert.ThrowsAsync<ArgumentException>(() => host.Projection.ReplaceClientGrantsAsync(Desktop, Acme, ["Items.Read"], Ct));
-        Assert.Empty(host.Data.UserGrants);
-        Assert.Empty(host.Events.Events);
-
-        Assert.True(OperationIdentities.IsIdentity("fiscal_years.validate"));
-        Assert.False(OperationIdentities.IsIdentity("fiscal_years"));
-        Assert.False(OperationIdentities.IsIdentity(".validate"));
-        Assert.False(OperationIdentities.IsIdentity("a.b.c"));
+        // Two rights, of the same operation in two applications: each keeps its own requirement.
+        Assert.Equal([new AccessGrant(elsewhere, true), new AccessGrant(ItemsRead.Here())], await host.Services.GetRequiredService<IUserGrantStore>().ListAsync(Jane, Acme, Ct));
+        Assert.True((await host.Decision.DecideAsync(JaneActor, Acme, ItemsRead.Here(), secondFactor: false, Ct)).IsSuccess);
+        Assert.Equal(AccessErrors.SecondFactorRequired, (await host.Decision.DecideAsync(JaneActor, Acme, elsewhere, secondFactor: false, Ct)).Error);
+        Assert.Equal(AccessErrors.Denied, (await host.Decision.DecideAsync(JaneActor, Acme, Permission.Of("craftnorma", ItemsRead), secondFactor: false, Ct)).Error);
     }
+
     [Fact]
     public async Task An_operation_projected_twice_requires_a_second_factor_when_either_says_so()
     {
         using var host = new TestHost();
 
-        await host.Projection.ReplaceUserGrantsAsync(Jane, Acme, [new(ItemsRead.Identity), new(ItemsRead.Identity, RequiresSecondFactor: true), new(ItemsWrite.Identity)], Ct);
+        await host.Projection.ReplaceUserGrantsAsync(Jane, Acme, [new(ItemsRead.Here()), new(ItemsRead.Here(), RequiresSecondFactor: true), new(ItemsWrite.Here())], Ct);
 
-        Assert.Equal([new AccessGrant(ItemsRead.Identity, true), new AccessGrant(ItemsWrite.Identity, false)],
+        Assert.Equal([new AccessGrant(ItemsRead.Here(), true), new AccessGrant(ItemsWrite.Here(), false)],
             await host.Services.GetRequiredService<IUserGrantStore>().ListAsync(Jane, Acme, Ct));
     }
 }

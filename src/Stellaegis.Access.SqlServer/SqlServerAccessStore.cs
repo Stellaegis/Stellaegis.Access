@@ -109,13 +109,13 @@ internal sealed class SqlServerAccessStore
 
     // ── Rights of persons in a compartment ───────────────────────────────────
 
-    async Task<AccessGrant?> IUserGrantStore.FindAsync(string subject, Compartment compartment, string operation, CancellationToken cancellationToken)
+    async Task<AccessGrant?> IUserGrantStore.FindAsync(string subject, Compartment compartment, Permission permission, CancellationToken cancellationToken)
     {
         Guard.NotWhiteSpace(subject);
         Guard.NotNull(compartment);
-        Guard.NotWhiteSpace(operation);
+        Guard.NotNull(permission);
         await using var uow = await _units.OpenAsync(cancellationToken).ConfigureAwait(false);
-        return (await uow.Repo<UserGrantRepository>().FindAsync(subject, compartment.Value, operation, cancellationToken).ConfigureAwait(false))?.ToGrant();
+        return (await uow.Repo<UserGrantRepository>().FindAsync(subject, compartment.Value, permission, cancellationToken).ConfigureAwait(false))?.ToGrant();
     }
 
     async Task<IReadOnlyList<AccessGrant>> IUserGrantStore.ListAsync(string subject, Compartment compartment, CancellationToken cancellationToken)
@@ -157,12 +157,12 @@ internal sealed class SqlServerAccessStore
 
     // ── Rights of the operators of the platform ──────────────────────────────
 
-    async Task<AccessGrant?> IAdminGrantStore.FindAsync(string subject, string operation, CancellationToken cancellationToken)
+    async Task<AccessGrant?> IAdminGrantStore.FindAsync(string subject, Permission permission, CancellationToken cancellationToken)
     {
         Guard.NotWhiteSpace(subject);
-        Guard.NotWhiteSpace(operation);
+        Guard.NotNull(permission);
         await using var uow = await _units.OpenAsync(cancellationToken).ConfigureAwait(false);
-        return (await uow.Repo<AdminGrantRepository>().FindAsync(subject, operation, cancellationToken).ConfigureAwait(false))?.ToGrant();
+        return (await uow.Repo<AdminGrantRepository>().FindAsync(subject, permission, cancellationToken).ConfigureAwait(false))?.ToGrant();
     }
 
     async Task<bool> IAdminGrantStore.HasAnyAsync(string subject, CancellationToken cancellationToken)
@@ -202,13 +202,13 @@ internal sealed class SqlServerAccessStore
 
     // ── Rights of clients ────────────────────────────────────────────────────
 
-    async Task<bool> IClientGrantStore.HoldsAsync(string clientId, Space space, string operation, CancellationToken cancellationToken)
+    async Task<bool> IClientGrantStore.HoldsAsync(string clientId, Space space, Permission permission, CancellationToken cancellationToken)
     {
         Guard.NotWhiteSpace(clientId);
         Guard.NotNull(space);
-        Guard.NotWhiteSpace(operation);
+        Guard.NotNull(permission);
         await using var uow = await _units.OpenAsync(cancellationToken).ConfigureAwait(false);
-        return await uow.Repo<ClientGrantRepository>().HoldsAsync(clientId, space.ToSegment(), operation, cancellationToken).ConfigureAwait(false);
+        return await uow.Repo<ClientGrantRepository>().HoldsAsync(clientId, space.ToSegment(), permission, cancellationToken).ConfigureAwait(false);
     }
 
     async Task<bool> IClientGrantStore.HasAnyAsync(string clientId, Space space, CancellationToken cancellationToken)
@@ -219,7 +219,7 @@ internal sealed class SqlServerAccessStore
         return await uow.Repo<ClientGrantRepository>().HasAnyAsync(clientId, space.ToSegment(), cancellationToken).ConfigureAwait(false);
     }
 
-    async Task<IReadOnlyList<string>> IClientGrantStore.ListAsync(string clientId, Space space, CancellationToken cancellationToken)
+    async Task<IReadOnlyList<Permission>> IClientGrantStore.ListAsync(string clientId, Space space, CancellationToken cancellationToken)
     {
         Guard.NotWhiteSpace(clientId);
         Guard.NotNull(space);
@@ -227,16 +227,16 @@ internal sealed class SqlServerAccessStore
         return await uow.Repo<ClientGrantRepository>().ListAsync(clientId, space.ToSegment(), cancellationToken).ConfigureAwait(false);
     }
 
-    async Task IClientGrantStore.ReplaceAsync(string clientId, Space space, IReadOnlyCollection<string> operations, CancellationToken cancellationToken)
+    async Task IClientGrantStore.ReplaceAsync(string clientId, Space space, IReadOnlyCollection<Permission> permissions, CancellationToken cancellationToken)
     {
         Guard.NotWhiteSpace(clientId);
         Guard.NotNull(space);
-        Guard.NotNull(operations);
+        Guard.NotNull(permissions);
         await using var uow = await _units.OpenAndBeginAsync(cancellationToken).ConfigureAwait(false);
         var grants = uow.Repo<ClientGrantRepository>();
         await grants.DeleteAsync(clientId, space.ToSegment(), cancellationToken).ConfigureAwait(false);
-        if (operations.Count > 0)
-            await grants.InsertAsync(clientId, space.ToSegment(), Distinct(operations), cancellationToken).ConfigureAwait(false);
+        if (permissions.Count > 0)
+            await grants.InsertAsync(clientId, space.ToSegment(), permissions.Distinct().ToList(), cancellationToken).ConfigureAwait(false);
         await uow.CommitAsync(cancellationToken).ConfigureAwait(false);
     }
 
@@ -253,9 +253,5 @@ internal sealed class SqlServerAccessStore
         await using var uow = await _units.OpenAsync(cancellationToken).ConfigureAwait(false);
         await uow.Repo<ClientGrantRepository>().DeleteBySubjectAsync(clientId, cancellationToken).ConfigureAwait(false);
     }
-
-    /// <summary>The operations once each: a snapshot that names one twice would violate the key, not the meaning.</summary>
-    private static string[] Distinct(IReadOnlyCollection<string> operations)
-        => operations.Distinct(StringComparer.Ordinal).ToArray();
 
 }

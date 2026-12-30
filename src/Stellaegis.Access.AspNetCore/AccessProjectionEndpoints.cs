@@ -6,6 +6,25 @@ using Stellaegis.Primitives.AspNetCore;
 
 namespace Stellaegis.Access.AspNetCore;
 
+/// <summary>A right of a person, as the projection routes carry it.</summary>
+/// <param name="Application">The code of the application the operation is granted in.</param>
+/// <param name="Operation">The identity of the operation, <c>target.name</c>.</param>
+/// <param name="RequiresSecondFactor">Whether the decision refuses the right to a session that did not prove a second factor.</param>
+public sealed record ProjectedGrant(string Application, string Operation, bool RequiresSecondFactor = false)
+{
+    /// <summary>The right as the routes carry it.</summary>
+    public static ProjectedGrant Of(AccessGrant grant) => new(Guard.NotNull(grant).Permission.Application, grant.Permission.Operation, grant.RequiresSecondFactor);
+}
+
+/// <summary>A right of a client, as the projection routes carry it: a client has no second factor.</summary>
+/// <param name="Application">The code of the application the operation is granted in.</param>
+/// <param name="Operation">The identity of the operation, <c>target.name</c>.</param>
+public sealed record ProjectedPermission(string Application, string Operation)
+{
+    /// <summary>The permission as the routes carry it.</summary>
+    public static ProjectedPermission Of(Permission permission) => new(Guard.NotNull(permission).Application, permission.Operation);
+}
+
 /// <summary>
 /// Maps the projection routes of Access, what a registry in another process writes through: snapshots, never
 /// deltas. Each write goes through <see cref="IAccessProjection"/>, so that the event of the module is published
@@ -16,9 +35,10 @@ namespace Stellaegis.Access.AspNetCore;
 /// <list type="bullet">
 ///   <item><c>PUT access/memberships/{subject}</c> — the compartments the person is admitted in, as an array; empty removes them all</item>
 ///   <item><c>PUT access/user-grants/{subject}/{compartment}</c> — the rights the person holds in the compartment, as an
-///   array of <c>{ "operation": "items.read", "requiresSecondFactor": false }</c></item>
+///   array of <c>{ "application": "invoicing", "operation": "items.read", "requiresSecondFactor": false }</c></item>
 ///   <item><c>PUT access/admin-grants/{subject}</c> — the rights the person holds in the shared space, in the same form</item>
-///   <item><c>PUT access/client-grants/{subject}/{space}</c> — the operations the client holds in the space, <c>_shared</c> or a compartment</item>
+///   <item><c>PUT access/client-grants/{subject}/{space}</c> — the rights the client holds in the space, <c>_shared</c> or a compartment,
+///   as an array of <c>{ "application": "invoicing", "operation": "items.read" }</c></item>
 ///   <item><c>DELETE access/compartments/{compartment}</c> — the compartment is terminated</item>
 ///   <item><c>DELETE access/subjects/persons/{subject}</c>, <c>DELETE access/subjects/clients/{subject}</c> — the subject is gone</item>
 /// </list>
@@ -63,12 +83,12 @@ public static class AccessProjectionEndpoints
             .WithMetadata(AccessOperations.GrantsRead)
             .Produces<string[]>(StatusCodes.Status200OK);
 
-        group.MapPut("/user-grants/{subject}/{compartment}", async (string subject, string compartment, AccessGrant[] grants, IAccessProjection projection, CancellationToken ct) =>
+        group.MapPut("/user-grants/{subject}/{compartment}", async (string subject, string compartment, ProjectedGrant[] grants, IAccessProjection projection, CancellationToken ct) =>
             {
                 if (!IsSubject(subject) || !Compartment.TryParse(compartment, out var parsed))
                     return Invalid("A grant snapshot names a person and a compartment.");
                 if (Grants(grants) is not { } rights)
-                    return Invalid($"A grant snapshot of a person is an array of rights, each an operation identity — {OperationIdentities.Rule} — and whether it requires a second factor.");
+                    return Invalid($"A grant snapshot of a person is an array of rights, each an application and an operation — {Permission.Rule} — and whether it requires a second factor.");
                 await projection.ReplaceUserGrantsAsync(subject, parsed, rights, ct);
                 return Results.NoContent();
             })
@@ -78,17 +98,17 @@ public static class AccessProjectionEndpoints
 
         group.MapGet("/user-grants/{subject}/{compartment}", async (string subject, string compartment, IUserGrantStore grants, CancellationToken ct) =>
                 IsSubject(subject) && Compartment.TryParse(compartment, out var parsed)
-                    ? Results.Ok((await grants.ListAsync(subject, parsed, ct)).ToArray())
+                    ? Results.Ok((await grants.ListAsync(subject, parsed, ct)).Select(ProjectedGrant.Of).ToArray())
                     : Invalid("A grant snapshot names a person and a compartment."))
             .WithMetadata(AccessOperations.GrantsRead)
-            .Produces<AccessGrant[]>(StatusCodes.Status200OK);
+            .Produces<ProjectedGrant[]>(StatusCodes.Status200OK);
 
-        group.MapPut("/admin-grants/{subject}", async (string subject, AccessGrant[] grants, IAccessProjection projection, CancellationToken ct) =>
+        group.MapPut("/admin-grants/{subject}", async (string subject, ProjectedGrant[] grants, IAccessProjection projection, CancellationToken ct) =>
             {
                 if (!IsSubject(subject))
                     return Invalid("A grant snapshot names a person.");
                 if (Grants(grants) is not { } rights)
-                    return Invalid($"A grant snapshot of a person is an array of rights, each an operation identity — {OperationIdentities.Rule} — and whether it requires a second factor.");
+                    return Invalid($"A grant snapshot of a person is an array of rights, each an application and an operation — {Permission.Rule} — and whether it requires a second factor.");
                 await projection.ReplaceAdminGrantsAsync(subject, rights, ct);
                 return Results.NoContent();
             })
@@ -98,18 +118,18 @@ public static class AccessProjectionEndpoints
 
         group.MapGet("/admin-grants/{subject}", async (string subject, IAdminGrantStore grants, CancellationToken ct) =>
                 IsSubject(subject)
-                    ? Results.Ok((await grants.ListAsync(subject, ct)).ToArray())
+                    ? Results.Ok((await grants.ListAsync(subject, ct)).Select(ProjectedGrant.Of).ToArray())
                     : Invalid("A subject is an actor."))
             .WithMetadata(AccessOperations.GrantsRead)
-            .Produces<AccessGrant[]>(StatusCodes.Status200OK);
+            .Produces<ProjectedGrant[]>(StatusCodes.Status200OK);
 
-        group.MapPut("/client-grants/{subject}/{space}", async (string subject, string space, string[] operations, IAccessProjection projection, CancellationToken ct) =>
+        group.MapPut("/client-grants/{subject}/{space}", async (string subject, string space, ProjectedPermission[] permissions, IAccessProjection projection, CancellationToken ct) =>
             {
                 if (!IsSubject(subject) || !SpaceSegments.TryParse(space, out var parsed))
                     return Invalid("A grant snapshot names a client and a space: a compartment, or _shared.");
-                if (Operations(operations) is not { } identities)
-                    return Invalid($"A grant snapshot is an array of operation identities: {OperationIdentities.Rule}.");
-                await projection.ReplaceClientGrantsAsync(subject, parsed, identities, ct);
+                if (Permissions(permissions) is not { } rights)
+                    return Invalid($"A grant snapshot of a client is an array of rights, each an application and an operation — {Permission.Rule}.");
+                await projection.ReplaceClientGrantsAsync(subject, parsed, rights, ct);
                 return Results.NoContent();
             })
             .WithMetadata(AccessOperations.GrantsWrite)
@@ -118,10 +138,10 @@ public static class AccessProjectionEndpoints
 
         group.MapGet("/client-grants/{subject}/{space}", async (string subject, string space, IClientGrantStore grants, CancellationToken ct) =>
                 IsSubject(subject) && SpaceSegments.TryParse(space, out var parsed)
-                    ? Results.Ok((await grants.ListAsync(subject, parsed, ct)).ToArray())
+                    ? Results.Ok((await grants.ListAsync(subject, parsed, ct)).Select(ProjectedPermission.Of).ToArray())
                     : Invalid("A grant snapshot names a client and a space: a compartment, or _shared."))
             .WithMetadata(AccessOperations.GrantsRead)
-            .Produces<string[]>(StatusCodes.Status200OK);
+            .Produces<ProjectedPermission[]>(StatusCodes.Status200OK);
 
         group.MapDelete("/compartments/{compartment}", async (string compartment, IAccessProjection projection, CancellationToken ct) =>
             {
@@ -163,9 +183,21 @@ public static class AccessProjectionEndpoints
 
     private static bool IsSubject(string? subject) => Actor.TryParse(subject, out _);
 
-    private static IReadOnlyCollection<string>? Operations(string[]? operations)
-        => operations is not null && operations.All(OperationIdentities.IsIdentity) ? operations : null;
+    // One faulty right refuses the snapshot: a snapshot is whole, or it is not one.
+    private static List<Permission>? Permissions(ProjectedPermission[]? rights)
+    {
+        var permissions = new List<Permission>(rights?.Length ?? 0);
+        foreach (var right in rights ?? [])
+        {
+            if (!Permission.TryOf(right?.Application, right?.Operation, out var permission))
+                return null;
+            permissions.Add(permission);
+        }
+        return rights is null ? null : permissions;
+    }
 
-    private static IReadOnlyCollection<AccessGrant>? Grants(AccessGrant[]? grants)
-        => grants is not null && grants.All(grant => grant is not null && OperationIdentities.IsIdentity(grant.Operation)) ? grants : null;
+    private static List<AccessGrant>? Grants(ProjectedGrant[]? rights)
+        => Permissions(rights?.Select(right => right is null ? null! : new ProjectedPermission(right.Application, right.Operation)).ToArray()) is { } permissions
+            ? permissions.Zip(rights!, (permission, right) => new AccessGrant(permission, right.RequiresSecondFactor)).ToList()
+            : null;
 }

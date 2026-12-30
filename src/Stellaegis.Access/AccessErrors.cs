@@ -21,6 +21,15 @@ public static class AccessErrors
     /// <summary>The code of <see cref="SecondFactorRequired"/>: the actor holds the operation, which requires a second factor the session did not prove.</summary>
     public const string SecondFactorRequiredCode = "Access.SecondFactorRequired";
 
+    /// <summary>The code of <see cref="AskerDenied"/>: the service asking may not ask about this application.</summary>
+    public const string AskerDeniedCode = "Access.AskerDenied";
+
+    /// <summary>
+    /// The service that asks a decision over HTTP does not hold <c>decisions.read</c> in the application it asks about: no
+    /// decision was taken, and the refusal is the service's, never the person's. A fault of the installation.
+    /// </summary>
+    public static Error AskerDenied { get; } = Error.Forbidden(AskerDeniedCode, "This service is not allowed to ask about this application.");
+
     /// <summary>
     /// The actor is not admitted in the space: a person without a membership of the compartment, a person without any
     /// right in the shared space, a client without any right in the space. The first step of a decision, which fails

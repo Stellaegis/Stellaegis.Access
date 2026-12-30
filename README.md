@@ -2,9 +2,9 @@
 
 Stellaegis.Access is the decision point of a .NET application assembled on
 [Stellaegis.Primitives](https://github.com/Stellaegis/Stellaegis.Primitives): one question — an actor, a space, an
-operation, and whether the session proved a second factor — and one answer, yes or no, with a code. It holds the
+operation in an application, and whether the session proved a second factor — and one answer, yes or no, with a code. It holds the
 effective rights a registry projects into it, each saying whether it requires a second factor, and decides on them;
-it is the rights system that answers the policy per operation `Stellaegis.Primitives.AspNetCore` attaches to a
+it is the rights system that answers the policy per permission `Stellaegis.Primitives.AspNetCore` attaches to a
 module's routes.
 
 It knows neither accounts (`Stellaegis.Identity`), nor tokens (`Stellaegis.Issuer`), nor roles nor catalogue
@@ -20,11 +20,11 @@ The library targets .NET 10 and is released under the MIT license.
 | `Stellaegis.Access` | The decision, the four stores as ports and in memory, the projection by snapshots and its events, the module and its operations | `Stellaegis.Primitives`, `Stellaegis.Primitives.Hosting` |
 | `Stellaegis.Access.PostgreSQL` | The stores on PostgreSQL, and the `authz` schema declared as a module database for the installation and the verification | `Stellaegis.Primitives.Data`, Npgsql |
 | `Stellaegis.Access.SqlServer` | The same stores and the same `authz` schema on SQL Server | `Stellaegis.Primitives.Data`, Microsoft.Data.SqlClient |
-| `Stellaegis.Access.AspNetCore` | Access as the rights system of a host — the policy per operation, answered from the request —, the decision routes a resource server apart calls, the projection routes a registry in another process writes through | `Stellaegis.Primitives.AspNetCore`, ASP.NET Core |
+| `Stellaegis.Access.AspNetCore` | Access as the rights system of a host — the policy per permission, answered from the request —, the decision routes a resource server apart calls, the projection routes a registry in another process writes through | `Stellaegis.Primitives.AspNetCore`, ASP.NET Core |
 | `Stellaegis.Access.Client` | The decision over HTTP, under the same port as in process, behind a cache of the decisions that the events of Access invalidate | `Stellaegis.Access`, `Stellaegis.Primitives.Hosting`, `Stellaegis.Caching` |
 
-The five packages share one version. They started at the major version of Stellaegis.Primitives, 5; 6.2.0 runs on
-Primitives 6.0.0.
+The five packages share one version. They started at the major version of Stellaegis.Primitives, 5; 7.0.0 runs on
+Primitives 6.2.0.
 
 ## A host, in full
 
@@ -40,7 +40,7 @@ builder.Services.AddStellaegisRequestContext(c => c.ActorFrom(PersonOrClient).Vi
 builder.Services.AddStellaegisModule(InventoryModule.Declaration);        // the host's module, its operations declared
 
 builder.Services.AddStellaegisAccessPostgreSQL(builder.Configuration);    // Stellaegis:Access:PostgreSQL, or AddStellaegisAccessSqlServer
-builder.Services.AddStellaegisAccessPolicies();                            // every policy named after an operation is Access's to answer
+builder.Services.AddStellaegisAccessPolicies();                            // every policy named after a permission is Access's to answer
 
 builder.Services.AddAuthentication(...).AddJwtBearer(...);                // the tokens of the host's issuer
 
@@ -50,19 +50,33 @@ await app.Services.VerifyStellaegisDatabasesAsync();   // the installation ran b
 app.UseAuthentication();
 app.UseAuthorization();
 
-app.MapGroup("/api").MapInventoryEndpoints()
-   .RequireAuthorizationPerOperation(operation => operation.ToString());   // "items.read", "items.write", …
-app.MapGroup("/api/admin").MapInventoryAdminEndpoints()
-   .RequireAuthorizationPerOperation(operation => operation.ToString());   // "items.purge", acting on a compartment
-app.MapGroup("/api").MapAccessDecisionEndpoints()                          // what a resource server apart calls
-   .RequireAuthorizationPerOperation(operation => operation.ToString());
-app.MapGroup("/api").MapAccessProjectionEndpoints()                        // what a registry apart writes through
-   .RequireAuthorizationPerOperation(operation => operation.ToString());
+app.MapGroup("/api").OfApplication("inventory").MapInventoryEndpoints()
+   .RequireAuthorizationPerPermission();              // "inventory:items.read", "inventory:items.write", …
+app.MapGroup("/api/admin").OfApplication("inventory").MapInventoryAdminEndpoints()
+   .RequireAuthorizationPerPermission();              // "inventory:items.purge", acting on a compartment
+app.MapGroup("/api").MapAccessDecisionEndpoints();    // what a resource server apart calls: Access decides who may ask
+app.MapGroup("/api").OfApplication("stellaegis").MapAccessProjectionEndpoints()
+   .RequireAuthorizationPerPermission();              // what a registry apart writes through
 
 app.Run();
 ```
 
 What the host brings is its own: the tokens it accepts, its modules, and the registry that projects the rights.
+
+## A right belongs to an application
+
+Several applications may share one Access, one registry and one set of accounts, and mount the same module: reading the
+documents of invoicing is not reading those of payroll. A right is therefore a **permission**, an operation in an
+application, `invoicing:documents.read`, and the group of routes says which application it belongs to:
+
+```csharp
+app.MapGroup("/api/invoicing").OfApplication("invoicing").MapDocumentsEndpoints().RequireAuthorizationPerPermission();
+app.MapGroup("/api/payroll").OfApplication("payroll").MapDocumentsEndpoints().RequireAuthorizationPerPermission();
+```
+
+An application alone names itself the same way. The written form names policies and appears in messages; the tables and
+the routes keep the two parts apart, `application` and `operation`, each under its own grammar — `Permission` of
+Primitives. A route that carries an operation and belongs to no application stops the host at startup.
 
 ## The decision
 
@@ -84,7 +98,7 @@ Four steps, each monotone — a step never widens what the previous one allowed:
    `Access.ViaDenied`.
 
 ```csharp
-Result decision = await access.DecideAsync(actor, space, InventoryOperations.Write, secondFactor: false, ct);
+Result decision = await access.DecideAsync(actor, space, Permission.Of("inventory", InventoryOperations.Write), secondFactor: false, ct);
 ```
 
 `IAccessDecision` is the port, in process and over HTTP alike. A refusal never says which right would have been
@@ -104,12 +118,13 @@ A screen hides a menu or greys a button by the rights of the person in front of 
 where asking the decision takes one question per operation:
 
 ```csharp
-app.MapGet("/api/me/operations", (HttpContext http, CancellationToken ct) => http.ReadAccessRightsAsync(ct)).RequireAuthorization();
+app.MapGet("/api/me/operations", (HttpContext http, CancellationToken ct) => http.ReadAccessRightsAsync(ct))
+   .OfApplication("inventory").RequireAuthorization();
 // { "allowed": ["items.read"], "awaitingSecondFactor": ["payroll.pay"] }
 ```
 
 `ReadAccessRightsAsync(ct)` takes the caller, the client acting for them, the space and the second factor from the request
-as the policies do, and answers what the decision would: `allowed` now, and `awaitingSecondFactor`, held but refused to this
+as the policies do, the application from the route, and answers what the decision would: `allowed` now, and `awaitingSecondFactor`, held but refused to this
 session until it proves one, which a screen offers rather than hides. On a route that reads the request context, the
 space is the compartment of the request; on a route without one, the shared space. The route asks an authenticated
 caller and no operation: whoever holds nothing gets two empty lists, never a refusal. ⚠ It is a courtesy, not the
@@ -126,9 +141,9 @@ surrogate key, no row-level security (the module has no compartment: the space i
 
 | Domain | Table | Key |
 | --- | --- | --- |
-| persons in a compartment | `memberships`, `user_grants` | `(subject, compartment)`, `(subject, compartment, operation)`, with `requires_second_factor` |
-| operators of the platform | `admin_grants` | `(subject, operation)`, the shared space implicit, with `requires_second_factor` |
-| clients | `client_grants` | `(subject, space, operation)`, the space a compartment or `_shared` |
+| persons in a compartment | `memberships`, `user_grants` | `(subject, compartment)`, `(subject, compartment, application, operation)`, with `requires_second_factor` |
+| operators of the platform | `admin_grants` | `(subject, application, operation)`, the shared space implicit, with `requires_second_factor` |
+| clients | `client_grants` | `(subject, space, application, operation)`, the space a compartment or `_shared` |
 
 The SQL Server schema has the same tables, names and rules; its identifiers carry a binary collation, so that it
 compares them exactly whatever the collation of the database, and every table is clustered on its key.
@@ -136,8 +151,7 @@ compares them exactly whatever the collation of the database, and every table is
 A subject is the value of an `Actor`: the `sub` of a person — the GUID `Stellaegis.Identity` issues, in its `N`
 form —, the `client_id` of a client, or a `job:` actor, which only the code names: a subject read from a token is
 read by `Actor.TryParseClaim`, and a token naming a job is refused. The operation is its identity, `target.name`, the one the
-module declared and labelled its route with: what Primitives calls an operation is what a rights catalogue calls a
-permission.
+module declared and labelled its route with; the application is the code its group of routes names.
 
 A client of a compartment is named after it, `c_{compartment}_{name}`, and holds rights in that compartment only;
 a client of the platform holds them in the shared space. The decision needs neither convention: a client is admitted
@@ -195,18 +209,18 @@ Snapshots, never deltas. `IAccessProjection` is what a registry calls, in proces
 | | What it says |
 | --- | --- |
 | `ReplaceMembershipsAsync(subject, compartments)` | the compartments the person is admitted in; empty removes them all |
-| `ReplaceUserGrantsAsync(subject, compartment, grants)` | the rights the person holds in the compartment, each an `AccessGrant(Operation, RequiresSecondFactor)` |
+| `ReplaceUserGrantsAsync(subject, compartment, grants)` | the rights the person holds in the compartment, each an `AccessGrant(Permission, RequiresSecondFactor)` |
 | `ReplaceAdminGrantsAsync(subject, grants)` | the rights the person holds in the shared space |
-| `ReplaceClientGrantsAsync(clientId, space, operations)` | the operations the client holds in the space |
+| `ReplaceClientGrantsAsync(clientId, space, permissions)` | the permissions the client holds in the space |
 | `RemoveCompartmentAsync(compartment)` | the compartment is terminated: every membership and right in it is gone |
 | `RemoveSubjectAsync(subject)` | the subject is gone: every membership and right of it, everywhere |
 
 Each replacement is one transaction, and each publishes an event through the `IEventPublisher` of Primitives —
 `GrantsChangedEvent`, `MembershipsChangedEvent`, `CompartmentRemovedEvent`, `SubjectRemovedEvent` — so that the
 caches of resource servers apart drop what changed. The module subscribes to nothing: the host connects its bus.
-An operation identity that does not follow the grammar `target.name` is refused before it is stored; an operation
-given twice in a snapshot requires a second factor when either says so. `AccessGrant.Of(operation)` takes the
-requirement the module declares on its `Operation`.
+A `Permission` is well formed by construction, and the tables check the two grammars again; a permission given twice in a
+snapshot requires a second factor when either says so. `AccessGrant.Of(application, operation)` takes the requirement the
+module declares on its `Operation`.
 
 ## Installing, then verifying
 
@@ -225,24 +239,32 @@ the schema is not installed, or not as the package declares it.
 
 ## The routes of Access
 
-Under `MapAccessDecisionEndpoints`, what a resource server apart calls, each labelled `decisions.read`:
+Under `MapAccessDecisionEndpoints`, what a resource server apart calls:
 
 | Route | Body | Answer |
 | --- | --- | --- |
-| `POST access/users/decide` | `{ subject, compartment, operation, via?, secondFactor? }` | 204 yes; 403 with the code; 400 `Decision.Invalid` |
-| `POST access/admins/decide` | `{ subject, operation, via?, secondFactor? }` | idem |
-| `POST access/clients/decide` | `{ subject, space, operation, via? }` — `space` a compartment or `_shared` | idem |
-| `POST access/users/rights`, `access/admins/rights`, `access/clients/rights` | the same without `operation` | 200 `{ allowed, awaitingSecondFactor }`, empty when nothing is held; 400 `Decision.Invalid` |
+| `POST access/users/decide` | `{ subject, compartment, application, operation, via?, secondFactor? }` | 204 yes; 403 with the code; 400 `Decision.Invalid` |
+| `POST access/admins/decide` | `{ subject, application, operation, via?, secondFactor? }` | idem |
+| `POST access/clients/decide` | `{ subject, space, application, operation, via? }` — `space` a compartment or `_shared` | idem |
+| `POST access/users/rights`, `access/admins/rights`, `access/clients/rights` | the same without `operation` | 200 `{ allowed, awaitingSecondFactor }`, empty when nothing is held; 403 `Access.AskerDenied`; 400 `Decision.Invalid` |
+
+**Who may ask.** A caller asks about an application when it holds `decisions.read` in it, in the shared space:
+`invoicing:decisions.read`. Access decides that itself, from the application the question names, and answers 403
+`Access.AskerDenied` otherwise. A host that serves two applications is one client holding two rights, and none learns what
+is held in another application. These routes ask for an authenticated caller and carry no operation, since the permission
+depends on the question; a host whose private network is the boundary maps them `.AllowAnonymous()`, and the check is off.
 
 Under `MapAccessProjectionEndpoints`, what a registry in another process writes through, `grants.write` for the
 writes, `grants.read` for the reads: `PUT`/`GET access/memberships/{subject}`, `access/user-grants/{subject}/{compartment}`,
 `access/admin-grants/{subject}`, `access/client-grants/{subject}/{space}`; `DELETE access/compartments/{compartment}`,
 `access/subjects/persons/{subject}`, `access/subjects/clients/{subject}`. The rights of a person travel as
-`[{ "operation": "items.read", "requiresSecondFactor": false }]`, those of a client as an array of operations.
+`[{ "application": "inventory", "operation": "items.read", "requiresSecondFactor": false }]`, those of a client as
+`[{ "application": "inventory", "operation": "items.read" }]`. `stellaegis:grants.write` writes the rights of every
+application: it is the registry's, and no one else's.
 
 Both groups belong to the module and read no request context: the host grants `decisions.read` to the clients of
-its resource servers and `grants.write` to the client of its registry, in the shared space — Access decides who may
-ask Access —, and maps them on a private network, called machine to machine.
+its resource servers, each in the applications it serves, and `grants.write` to the client of its registry in the
+application of the base, in the shared space, and maps them on a private network, called machine to machine.
 
 ## A resource server apart
 
@@ -257,9 +279,8 @@ builder.Services.AddStellaegisAccessPolicies();
 `HttpAccessDecision` implements `IAccessDecision` over the three decision routes, choosing the route by the kind of
 the subject and the space, and says whether the session proved a second factor. Only a decision reaches the person:
 a 204 is a yes, a 403 carrying a code of `AccessErrors` the refusal; anything else throws `HttpRequestException`, and
-the request fails — a 401 of the client's own token among them, a fault of the installation the person cannot mend.
-⚠ A client not granted `decisions.read` is refused by Access with the same codes, and reads as a refusal of every
-person: it fails closed, and the log of Access says whom it refused. Behind it, `AccessDecisionCache`
+the request fails — a 401 of the client's own token among them, or `Access.AskerDenied` when the client does not hold
+`decisions.read` in the application it asks about: faults of the installation, which the person cannot mend. Behind it, `AccessDecisionCache`
 keeps the yes only — a right granted is seen at once, a refusal is never kept; a yes given to a session that proved
 a second factor never answers one that did not — for `Stellaegis:Access:Cache:Expiration`, five minutes unless set, under the segments of
 the space and of the subjects. The host invalidates from its subscriptions to the events of Access:
@@ -281,12 +302,12 @@ Every option is validated when the host starts.
 ## Tests
 
 `tests/Stellaegis.Access.Tests`: each step of the decision in memory, persons and clients, compartments and the
-shared space, the second factor and its proof, the intersection by `Via`, the snapshots and the removals and their
-events; the four stores against PostgreSQL and SQL Server under the application's role, with the installation and the verification, the `CHECK`s of the schema, a
+shared space, two applications holding the same operation, the second factor and its proof, the intersection by `Via`, the snapshots and the removals and their
+events; the four stores against PostgreSQL and SQL Server under the application's role, with the installation, the update from 6.x and the verification, the `CHECK`s of the schema, a
 snapshot refused leaving the previous rights in place; the policies on the routes of a host — a member with and
 without the right, a non-member, a client in its space and in another, a person through a client —, a route of a
 module without compartments and a route acting on spaces decided in the shared space, the decision and projection
-routes under their operations, the refusals and their codes, a resource server apart on the test server and its
+routes and who may call them, the refusals and their codes, a resource server apart on the test server and its
 cache invalidated.
 
 The database tests take the servers named by `STELLAEGIS_TEST_POSTGRESQL` and `STELLAEGIS_TEST_SQLSERVER`, and are

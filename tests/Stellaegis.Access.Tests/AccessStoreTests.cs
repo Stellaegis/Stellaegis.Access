@@ -9,6 +9,9 @@ namespace Stellaegis.Access.Tests;
 /// <summary>A database of an engine for the store tests, installed by the installation of the module.</summary>
 public interface IAccessDatabaseFixture : IAsyncLifetime
 {
+    /// <summary>What the update of a schema of 6.x that held memberships and rights left in it.</summary>
+    DatabaseUpdate? Updated { get; }
+
     /// <summary>The connection string a host is configured with.</summary>
     string AppConnectionString { get; }
 
@@ -106,32 +109,32 @@ public abstract class AccessStoreTests(IAccessDatabaseFixture database) : IAsync
     [Fact]
     public async Task A_person_in_a_compartment_needs_a_membership_then_the_right()
     {
-        AssertRefused(await Decision.DecideAsync(JaneActor, Acme, ItemsRead, secondFactor: false, Ct), AccessErrors.NotMemberCode);
+        AssertRefused(await Decision.DecideAsync(JaneActor, Acme, ItemsRead.Here(), secondFactor: false, Ct), AccessErrors.NotMemberCode);
 
         await Projection.ReplaceMembershipsAsync(Jane, [Acme], Ct);
-        AssertRefused(await Decision.DecideAsync(JaneActor, Acme, ItemsRead, secondFactor: false, Ct), AccessErrors.DeniedCode);
+        AssertRefused(await Decision.DecideAsync(JaneActor, Acme, ItemsRead.Here(), secondFactor: false, Ct), AccessErrors.DeniedCode);
 
-        await Projection.ReplaceUserGrantsAsync(Jane, Acme, [new(ItemsRead.Identity)], Ct);
-        Assert.True((await Decision.DecideAsync(JaneActor, Acme, ItemsRead, secondFactor: false, Ct)).IsSuccess);
-        AssertRefused(await Decision.DecideAsync(JaneActor, Acme, ItemsWrite, secondFactor: false, Ct), AccessErrors.DeniedCode);
-        AssertRefused(await Decision.DecideAsync(JaneActor, Globex, ItemsRead, secondFactor: false, Ct), AccessErrors.NotMemberCode);
+        await Projection.ReplaceUserGrantsAsync(Jane, Acme, [new(ItemsRead.Here())], Ct);
+        Assert.True((await Decision.DecideAsync(JaneActor, Acme, ItemsRead.Here(), secondFactor: false, Ct)).IsSuccess);
+        AssertRefused(await Decision.DecideAsync(JaneActor, Acme, ItemsWrite.Here(), secondFactor: false, Ct), AccessErrors.DeniedCode);
+        AssertRefused(await Decision.DecideAsync(JaneActor, Globex, ItemsRead.Here(), secondFactor: false, Ct), AccessErrors.NotMemberCode);
 
         Assert.Equal([Acme], await Services.GetRequiredService<IMembershipStore>().ListAsync(Jane, Ct));
-        Assert.Equal(["items.read"], (await Services.GetRequiredService<IUserGrantStore>().ListAsync(Jane, Acme, Ct)).Select(grant => grant.Operation));
+        Assert.Equal(["items.read"], (await Services.GetRequiredService<IUserGrantStore>().ListAsync(Jane, Acme, Ct)).Select(grant => grant.Permission.Operation));
     }
 
     [Fact]
     public async Task A_person_in_the_shared_space_is_an_operator_by_any_admin_right()
     {
-        AssertRefused(await Decision.DecideAsync(JaneActor, Space.Shared, UsersRead, secondFactor: false, Ct), AccessErrors.NotMemberCode);
+        AssertRefused(await Decision.DecideAsync(JaneActor, Space.Shared, UsersRead.Here(), secondFactor: false, Ct), AccessErrors.NotMemberCode);
 
-        await Projection.ReplaceAdminGrantsAsync(Jane, [new(ItemsRead.Identity)], Ct);
-        AssertRefused(await Decision.DecideAsync(JaneActor, Space.Shared, UsersRead, secondFactor: false, Ct), AccessErrors.DeniedCode);
+        await Projection.ReplaceAdminGrantsAsync(Jane, [new(ItemsRead.Here())], Ct);
+        AssertRefused(await Decision.DecideAsync(JaneActor, Space.Shared, UsersRead.Here(), secondFactor: false, Ct), AccessErrors.DeniedCode);
 
-        await Projection.ReplaceAdminGrantsAsync(Jane, [new(ItemsRead.Identity), new(UsersRead.Identity)], Ct);
-        Assert.True((await Decision.DecideAsync(JaneActor, Space.Shared, UsersRead, secondFactor: false, Ct)).IsSuccess);
-        AssertRefused(await Decision.DecideAsync(JaneActor, Acme, UsersRead, secondFactor: false, Ct), AccessErrors.NotMemberCode);
-        Assert.Equal(["items.read", "users.read"], (await Services.GetRequiredService<IAdminGrantStore>().ListAsync(Jane, Ct)).Select(grant => grant.Operation));
+        await Projection.ReplaceAdminGrantsAsync(Jane, [new(ItemsRead.Here()), new(UsersRead.Here())], Ct);
+        Assert.True((await Decision.DecideAsync(JaneActor, Space.Shared, UsersRead.Here(), secondFactor: false, Ct)).IsSuccess);
+        AssertRefused(await Decision.DecideAsync(JaneActor, Acme, UsersRead.Here(), secondFactor: false, Ct), AccessErrors.NotMemberCode);
+        Assert.Equal(["items.read", "users.read"], (await Services.GetRequiredService<IAdminGrantStore>().ListAsync(Jane, Ct)).Select(grant => grant.Permission.Operation));
     }
 
     [Fact]
@@ -140,32 +143,32 @@ public abstract class AccessStoreTests(IAccessDatabaseFixture database) : IAsync
         var desktop = Actor.Parse(Desktop);
         var inventory = Actor.Parse(Inventory);
 
-        AssertRefused(await Decision.DecideAsync(desktop, Acme, ItemsRead, secondFactor: false, Ct), AccessErrors.NotMemberCode);
+        AssertRefused(await Decision.DecideAsync(desktop, Acme, ItemsRead.Here(), secondFactor: false, Ct), AccessErrors.NotMemberCode);
 
-        await Projection.ReplaceClientGrantsAsync(Desktop, Acme, [ItemsRead.Identity], Ct);
-        await Projection.ReplaceClientGrantsAsync(Inventory, Space.Shared, [UsersRead.Identity], Ct);
-        Assert.True((await Decision.DecideAsync(desktop, Acme, ItemsRead, secondFactor: false, Ct)).IsSuccess);
-        AssertRefused(await Decision.DecideAsync(desktop, Acme, ItemsWrite, secondFactor: false, Ct), AccessErrors.DeniedCode);
-        AssertRefused(await Decision.DecideAsync(desktop, Globex, ItemsRead, secondFactor: false, Ct), AccessErrors.NotMemberCode);
-        AssertRefused(await Decision.DecideAsync(desktop, Space.Shared, ItemsRead, secondFactor: false, Ct), AccessErrors.NotMemberCode);
-        Assert.True((await Decision.DecideAsync(inventory, Space.Shared, UsersRead, secondFactor: false, Ct)).IsSuccess);
-        AssertRefused(await Decision.DecideAsync(inventory, Acme, UsersRead, secondFactor: false, Ct), AccessErrors.NotMemberCode);
-        Assert.Equal(["users.read"], await Services.GetRequiredService<IClientGrantStore>().ListAsync(Inventory, Space.Shared, Ct));
+        await Projection.ReplaceClientGrantsAsync(Desktop, Acme, [ItemsRead.Here()], Ct);
+        await Projection.ReplaceClientGrantsAsync(Inventory, Space.Shared, [UsersRead.Here()], Ct);
+        Assert.True((await Decision.DecideAsync(desktop, Acme, ItemsRead.Here(), secondFactor: false, Ct)).IsSuccess);
+        AssertRefused(await Decision.DecideAsync(desktop, Acme, ItemsWrite.Here(), secondFactor: false, Ct), AccessErrors.DeniedCode);
+        AssertRefused(await Decision.DecideAsync(desktop, Globex, ItemsRead.Here(), secondFactor: false, Ct), AccessErrors.NotMemberCode);
+        AssertRefused(await Decision.DecideAsync(desktop, Space.Shared, ItemsRead.Here(), secondFactor: false, Ct), AccessErrors.NotMemberCode);
+        Assert.True((await Decision.DecideAsync(inventory, Space.Shared, UsersRead.Here(), secondFactor: false, Ct)).IsSuccess);
+        AssertRefused(await Decision.DecideAsync(inventory, Acme, UsersRead.Here(), secondFactor: false, Ct), AccessErrors.NotMemberCode);
+        Assert.Equal([UsersRead.Here()], await Services.GetRequiredService<IClientGrantStore>().ListAsync(Inventory, Space.Shared, Ct));
     }
 
     [Fact]
     public async Task A_client_acting_for_a_person_needs_the_right_too()
     {
         await Projection.ReplaceMembershipsAsync(Jane, [Acme], Ct);
-        await Projection.ReplaceUserGrantsAsync(Jane, Acme, [new(ItemsRead.Identity), new(ItemsWrite.Identity)], Ct);
+        await Projection.ReplaceUserGrantsAsync(Jane, Acme, [new(ItemsRead.Here()), new(ItemsWrite.Here())], Ct);
         var viaDesktop = JaneActor.Through(Actor.Parse(Desktop));
 
-        AssertRefused(await Decision.DecideAsync(viaDesktop, Acme, ItemsRead, secondFactor: false, Ct), AccessErrors.ViaDeniedCode);
+        AssertRefused(await Decision.DecideAsync(viaDesktop, Acme, ItemsRead.Here(), secondFactor: false, Ct), AccessErrors.ViaDeniedCode);
 
-        await Projection.ReplaceClientGrantsAsync(Desktop, Acme, [ItemsRead.Identity], Ct);
-        Assert.True((await Decision.DecideAsync(viaDesktop, Acme, ItemsRead, secondFactor: false, Ct)).IsSuccess);
-        AssertRefused(await Decision.DecideAsync(viaDesktop, Acme, ItemsWrite, secondFactor: false, Ct), AccessErrors.ViaDeniedCode);
-        Assert.True((await Decision.DecideAsync(JaneActor, Acme, ItemsWrite, secondFactor: false, Ct)).IsSuccess);
+        await Projection.ReplaceClientGrantsAsync(Desktop, Acme, [ItemsRead.Here()], Ct);
+        Assert.True((await Decision.DecideAsync(viaDesktop, Acme, ItemsRead.Here(), secondFactor: false, Ct)).IsSuccess);
+        AssertRefused(await Decision.DecideAsync(viaDesktop, Acme, ItemsWrite.Here(), secondFactor: false, Ct), AccessErrors.ViaDeniedCode);
+        Assert.True((await Decision.DecideAsync(JaneActor, Acme, ItemsWrite.Here(), secondFactor: false, Ct)).IsSuccess);
     }
 
     [Fact]
@@ -176,15 +179,15 @@ public abstract class AccessStoreTests(IAccessDatabaseFixture database) : IAsync
     public async Task A_snapshot_replaces_rather_than_adds_and_an_empty_one_removes_everything()
     {
         await Projection.ReplaceMembershipsAsync(Jane, [Acme, Globex], Ct);
-        await Projection.ReplaceUserGrantsAsync(Jane, Acme, [new(ItemsRead.Identity), new(ItemsWrite.Identity)], Ct);
-        await Projection.ReplaceUserGrantsAsync(Jane, Acme, [new(UsersRead.Identity)], Ct);
-        Assert.Equal(["users.read"], (await Services.GetRequiredService<IUserGrantStore>().ListAsync(Jane, Acme, Ct)).Select(grant => grant.Operation));
-        Assert.Null(await Services.GetRequiredService<IUserGrantStore>().FindAsync(Jane, Acme, ItemsRead.Identity, Ct));
+        await Projection.ReplaceUserGrantsAsync(Jane, Acme, [new(ItemsRead.Here()), new(ItemsWrite.Here())], Ct);
+        await Projection.ReplaceUserGrantsAsync(Jane, Acme, [new(UsersRead.Here())], Ct);
+        Assert.Equal(["users.read"], (await Services.GetRequiredService<IUserGrantStore>().ListAsync(Jane, Acme, Ct)).Select(grant => grant.Permission.Operation));
+        Assert.Null(await Services.GetRequiredService<IUserGrantStore>().FindAsync(Jane, Acme, ItemsRead.Here(), Ct));
 
         await Projection.ReplaceUserGrantsAsync(Jane, Acme, [], Ct);
         await Projection.ReplaceMembershipsAsync(Jane, [], Ct);
 
-        Assert.Empty((await Services.GetRequiredService<IUserGrantStore>().ListAsync(Jane, Acme, Ct)).Select(grant => grant.Operation));
+        Assert.Empty((await Services.GetRequiredService<IUserGrantStore>().ListAsync(Jane, Acme, Ct)).Select(grant => grant.Permission.Operation));
         Assert.Empty(await Services.GetRequiredService<IMembershipStore>().ListAsync(Jane, Ct));
         Assert.Equal(0, await CountAsync("authz.memberships"));
         Assert.Equal(0, await CountAsync("authz.user_grants"));
@@ -193,39 +196,39 @@ public abstract class AccessStoreTests(IAccessDatabaseFixture database) : IAsync
     [Fact]
     public async Task A_snapshot_naming_an_operation_twice_writes_it_once()
     {
-        await Projection.ReplaceAdminGrantsAsync(Jane, [new(ItemsRead.Identity), new(ItemsRead.Identity)], Ct);
+        await Projection.ReplaceAdminGrantsAsync(Jane, [new(ItemsRead.Here()), new(ItemsRead.Here())], Ct);
 
-        Assert.Equal(["items.read"], (await Services.GetRequiredService<IAdminGrantStore>().ListAsync(Jane, Ct)).Select(grant => grant.Operation));
+        Assert.Equal(["items.read"], (await Services.GetRequiredService<IAdminGrantStore>().ListAsync(Jane, Ct)).Select(grant => grant.Permission.Operation));
     }
 
     [Fact]
     public async Task A_removed_compartment_takes_its_memberships_and_rights_with_it()
     {
         await Projection.ReplaceMembershipsAsync(Jane, [Acme, Globex], Ct);
-        await Projection.ReplaceUserGrantsAsync(Jane, Acme, [new(ItemsRead.Identity)], Ct);
-        await Projection.ReplaceUserGrantsAsync(Jane, Globex, [new(ItemsRead.Identity)], Ct);
-        await Projection.ReplaceClientGrantsAsync(Desktop, Acme, [ItemsRead.Identity], Ct);
-        await Projection.ReplaceClientGrantsAsync(Inventory, Space.Shared, [UsersRead.Identity], Ct);
+        await Projection.ReplaceUserGrantsAsync(Jane, Acme, [new(ItemsRead.Here())], Ct);
+        await Projection.ReplaceUserGrantsAsync(Jane, Globex, [new(ItemsRead.Here())], Ct);
+        await Projection.ReplaceClientGrantsAsync(Desktop, Acme, [ItemsRead.Here()], Ct);
+        await Projection.ReplaceClientGrantsAsync(Inventory, Space.Shared, [UsersRead.Here()], Ct);
 
         await Projection.RemoveCompartmentAsync(Acme, Ct);
 
         Assert.Equal([Globex], await Services.GetRequiredService<IMembershipStore>().ListAsync(Jane, Ct));
-        Assert.Empty((await Services.GetRequiredService<IUserGrantStore>().ListAsync(Jane, Acme, Ct)).Select(grant => grant.Operation));
-        Assert.Equal(["items.read"], (await Services.GetRequiredService<IUserGrantStore>().ListAsync(Jane, Globex, Ct)).Select(grant => grant.Operation));
+        Assert.Empty((await Services.GetRequiredService<IUserGrantStore>().ListAsync(Jane, Acme, Ct)).Select(grant => grant.Permission.Operation));
+        Assert.Equal(["items.read"], (await Services.GetRequiredService<IUserGrantStore>().ListAsync(Jane, Globex, Ct)).Select(grant => grant.Permission.Operation));
         Assert.False(await Services.GetRequiredService<IClientGrantStore>().HasAnyAsync(Desktop, Acme, Ct));
         Assert.True(await Services.GetRequiredService<IClientGrantStore>().HasAnyAsync(Inventory, Space.Shared, Ct));
-        Assert.True((await Decision.DecideAsync(JaneActor, Globex, ItemsRead, secondFactor: false, Ct)).IsSuccess);
-        AssertRefused(await Decision.DecideAsync(JaneActor, Acme, ItemsRead, secondFactor: false, Ct), AccessErrors.NotMemberCode);
+        Assert.True((await Decision.DecideAsync(JaneActor, Globex, ItemsRead.Here(), secondFactor: false, Ct)).IsSuccess);
+        AssertRefused(await Decision.DecideAsync(JaneActor, Acme, ItemsRead.Here(), secondFactor: false, Ct), AccessErrors.NotMemberCode);
     }
 
     [Fact]
     public async Task A_removed_subject_loses_everything_in_every_space()
     {
         await Projection.ReplaceMembershipsAsync(Jane, [Acme], Ct);
-        await Projection.ReplaceUserGrantsAsync(Jane, Acme, [new(ItemsRead.Identity)], Ct);
-        await Projection.ReplaceAdminGrantsAsync(Jane, [new(UsersRead.Identity)], Ct);
-        await Projection.ReplaceClientGrantsAsync(Desktop, Acme, [ItemsRead.Identity], Ct);
-        await Projection.ReplaceClientGrantsAsync(Desktop, Space.Shared, [ItemsRead.Identity], Ct);
+        await Projection.ReplaceUserGrantsAsync(Jane, Acme, [new(ItemsRead.Here())], Ct);
+        await Projection.ReplaceAdminGrantsAsync(Jane, [new(UsersRead.Here())], Ct);
+        await Projection.ReplaceClientGrantsAsync(Desktop, Acme, [ItemsRead.Here()], Ct);
+        await Projection.ReplaceClientGrantsAsync(Desktop, Space.Shared, [ItemsRead.Here()], Ct);
 
         await Projection.RemoveSubjectAsync(AccessSubject.Person(Jane), Ct);
         await Projection.RemoveSubjectAsync(AccessSubject.Client(Desktop), Ct);
@@ -240,14 +243,22 @@ public abstract class AccessStoreTests(IAccessDatabaseFixture database) : IAsync
     [Fact]
     public async Task A_replacement_is_one_transaction_so_that_nothing_half_projected_is_ever_read()
     {
-        await Projection.ReplaceUserGrantsAsync(Jane, Acme, [new(ItemsRead.Identity)], Ct);
+        await Projection.ReplaceUserGrantsAsync(Jane, Acme, [new(ItemsRead.Here())], Ct);
 
-        // A snapshot the schema refuses — a malformed operation reaches the store only past the module's own check,
-        // so the test writes through the store — leaves the previous rights in place: the delete rolled back.
+        // A snapshot the schema refuses — here by a check the test adds, since a permission is well formed by construction —
+        // leaves the previous rights in place: the delete rolled back.
         var store = Services.GetRequiredService<IUserGrantStore>();
-        await AssertRefusedAsync(() => store.ReplaceAsync(Jane, Acme, [new("items.write"), new("Items.Write")], Ct), Refusal.Check);
+        await ExecuteAsInstallerAsync("alter table authz.user_grants add constraint ck_user_grants_test check (operation <> 'items.write')");
+        try
+        {
+            await AssertRefusedAsync(() => store.ReplaceAsync(Jane, Acme, [new(UsersRead.Here()), new(ItemsWrite.Here())], Ct), Refusal.Check);
+        }
+        finally
+        {
+            await ExecuteAsInstallerAsync("alter table authz.user_grants drop constraint ck_user_grants_test");
+        }
 
-        Assert.Equal([new AccessGrant("items.read")], await store.ListAsync(Jane, Acme, Ct));
+        Assert.Equal([new AccessGrant(ItemsRead.Here())], await store.ListAsync(Jane, Acme, Ct));
     }
 
     [Fact]
@@ -257,16 +268,16 @@ public abstract class AccessStoreTests(IAccessDatabaseFixture database) : IAsync
         await using var connection = await database.OpenAsync(asApplication: true, Ct);
         await using (var command = connection.CreateCommand())
         {
-            command.CommandText = "insert into authz.client_grants (subject, space, operation) values ('inventory', '_shared', 'fiscal_years.validate')";
+            command.CommandText = "insert into authz.client_grants (subject, space, application, operation) values ('inventory', '_shared', 'warehouse', 'fiscal_years.validate')";
             await command.ExecuteNonQueryAsync(Ct);
         }
         await using (var command = connection.CreateCommand())
         {
-            command.CommandText = "insert into authz.client_grants (subject, space, operation) values ('inventory', '_shared', 'fiscal_years.validate')";
+            command.CommandText = "insert into authz.client_grants (subject, space, application, operation) values ('inventory', '_shared', 'warehouse', 'fiscal_years.validate')";
             await AssertRefusedAsync(() => command.ExecuteNonQueryAsync(Ct), Refusal.Duplicate);
         }
 
-        Assert.True(await Services.GetRequiredService<IClientGrantStore>().HoldsAsync("inventory", Space.Shared, "fiscal_years.validate", Ct));
+        Assert.True(await Services.GetRequiredService<IClientGrantStore>().HoldsAsync("inventory", Space.Shared, Permission.Parse("warehouse:fiscal_years.validate"), Ct));
     }
 
     [Fact]
@@ -278,6 +289,51 @@ public abstract class AccessStoreTests(IAccessDatabaseFixture database) : IAsync
         command.CommandText = $"insert into {Declaration.MigrationsTable} (version, script_name, checksum, applied_by) values (9, 'x', 'x', 'x')";
 
         await AssertRefusedAsync(() => command.ExecuteNonQueryAsync(Ct), Refusal.PermissionDenied);
+    }
+
+    private async Task ExecuteAsInstallerAsync(string sql)
+    {
+        await using var connection = await database.OpenAsync(asApplication: false, Ct);
+        await using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        await command.ExecuteNonQueryAsync(Ct);
+    }
+
+    // A right of 6.x names no application, and nothing tells which: it goes, and the registry projects it again.
+    [Fact]
+    public void The_update_keeps_the_memberships_and_removes_the_rights()
+    {
+        database.SkipWhenUnavailable();
+        Assert.Equal(new DatabaseUpdate(Memberships: 1, Rights: 0), database.Updated);
+    }
+
+    [Fact]
+    public async Task The_same_operation_is_a_right_of_its_own_in_each_application()
+    {
+        var elsewhere = Permission.Of(Payroll, ItemsRead);
+        await Projection.ReplaceMembershipsAsync(Jane, [Acme], Ct);
+        await Projection.ReplaceUserGrantsAsync(Jane, Acme, [new(ItemsRead.Here()), new(elsewhere, true)], Ct);
+        await Projection.ReplaceAdminGrantsAsync(Jane, [new(elsewhere)], Ct);
+        await Projection.ReplaceClientGrantsAsync(Desktop, Acme, [elsewhere], Ct);
+
+        Assert.Equal([new AccessGrant(elsewhere, true), new AccessGrant(ItemsRead.Here())], await Services.GetRequiredService<IUserGrantStore>().ListAsync(Jane, Acme, Ct));
+        Assert.True((await Decision.DecideAsync(JaneActor, Acme, ItemsRead.Here(), secondFactor: false, Ct)).IsSuccess);
+        AssertRefused(await Decision.DecideAsync(JaneActor, Acme, elsewhere, secondFactor: false, Ct), AccessErrors.SecondFactorRequiredCode);
+        AssertRefused(await Decision.DecideAsync(JaneActor, Space.Shared, ItemsRead.Here(), secondFactor: false, Ct), AccessErrors.DeniedCode);
+        AssertRefused(await Decision.DecideAsync(JaneActor.Through(Actor.Parse(Desktop)), Acme, ItemsRead.Here(), secondFactor: false, Ct), AccessErrors.ViaDeniedCode);
+    }
+
+    [Fact]
+    public async Task The_longest_right_is_kept_and_found()
+    {
+        var longest = Permission.Parse($"{new string('a', 63)}:{new string('b', 63)}.{new string('c', 63)}");
+        var subject = new string('d', 128);
+        var compartment = Compartment.Parse(new string('e', 63));
+        await Projection.ReplaceUserGrantsAsync(subject, compartment, [new(longest)], Ct);
+        await Projection.ReplaceClientGrantsAsync(subject, compartment, [longest], Ct);
+
+        Assert.Equal(new AccessGrant(longest), await Services.GetRequiredService<IUserGrantStore>().FindAsync(subject, compartment, longest, Ct));
+        Assert.True(await Services.GetRequiredService<IClientGrantStore>().HoldsAsync(subject, compartment, longest, Ct));
     }
 
     private async Task<long> CountAsync(string table)
@@ -292,14 +348,49 @@ public abstract class AccessStoreTests(IAccessDatabaseFixture database) : IAsync
     public async Task The_requirement_of_a_second_factor_is_kept_beside_each_right_and_read_back_by_the_decision()
     {
         await Projection.ReplaceMembershipsAsync(Jane, [Acme], Ct);
-        await Projection.ReplaceUserGrantsAsync(Jane, Acme, [AccessGrant.Of(PayrollPay), new(ItemsRead.Identity), new(ItemsRead.Identity, true)], Ct);
-        await Projection.ReplaceAdminGrantsAsync(Jane, [new(UsersRead.Identity, true)], Ct);
+        await Projection.ReplaceUserGrantsAsync(Jane, Acme, [AccessGrant.Of(Warehouse, PayrollPay), new(ItemsRead.Here()), new(ItemsRead.Here(), true)], Ct);
+        await Projection.ReplaceAdminGrantsAsync(Jane, [new(UsersRead.Here(), true)], Ct);
 
-        Assert.Equal([new AccessGrant(ItemsRead.Identity, true), new AccessGrant(PayrollPay.Identity, true)],
+        Assert.Equal([new AccessGrant(ItemsRead.Here(), true), new AccessGrant(PayrollPay.Here(), true)],
             await Services.GetRequiredService<IUserGrantStore>().ListAsync(Jane, Acme, Ct));
-        Assert.Equal(new AccessGrant(UsersRead.Identity, true), await Services.GetRequiredService<IAdminGrantStore>().FindAsync(Jane, UsersRead.Identity, Ct));
+        Assert.Equal(new AccessGrant(UsersRead.Here(), true), await Services.GetRequiredService<IAdminGrantStore>().FindAsync(Jane, UsersRead.Here(), Ct));
         var decision = Services.GetRequiredService<IAccessDecision>();
-        Assert.Equal(AccessErrors.SecondFactorRequiredCode, (await decision.DecideAsync(JaneActor, Acme, PayrollPay, secondFactor: false, Ct)).Error!.Code);
-        Assert.True((await decision.DecideAsync(JaneActor, Acme, PayrollPay, secondFactor: true, Ct)).IsSuccess);
+        Assert.Equal(AccessErrors.SecondFactorRequiredCode, (await decision.DecideAsync(JaneActor, Acme, PayrollPay.Here(), secondFactor: false, Ct)).Error!.Code);
+        Assert.True((await decision.DecideAsync(JaneActor, Acme, PayrollPay.Here(), secondFactor: true, Ct)).IsSuccess);
+    }
+}
+
+/// <summary>What a schema holds once updated.</summary>
+/// <param name="Memberships">The memberships.</param>
+/// <param name="Rights">The rights of persons, of operators and of clients.</param>
+public sealed record DatabaseUpdate(long Memberships, long Rights)
+{
+    /// <summary>Writes a membership and a right of each domain, as 6.x wrote them.</summary>
+    public static async Task FillAsync(DbConnection connection)
+    {
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            insert into authz.memberships (subject, compartment) values ('jane', 'acme');
+            insert into authz.user_grants (subject, compartment, operation, requires_second_factor) values ('jane', 'acme', 'items.read', @required);
+            insert into authz.admin_grants (subject, operation, requires_second_factor) values ('jane', 'users.read', @required);
+            insert into authz.client_grants (subject, space, operation) values ('inventory', '_shared', 'decisions.read');
+            """;
+        var required = command.CreateParameter();
+        (required.ParameterName, required.Value) = ("@required", false);
+        command.Parameters.Add(required);
+        Assert.Equal(4, await command.ExecuteNonQueryAsync());
+    }
+
+    /// <summary>Counts what the update left.</summary>
+    public static async Task<DatabaseUpdate> ReadAsync(DbConnection connection)
+    {
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            select (select count(*) from authz.memberships),
+                   (select count(*) from authz.user_grants) + (select count(*) from authz.admin_grants) + (select count(*) from authz.client_grants)
+            """;
+        await using var reader = await command.ExecuteReaderAsync();
+        Assert.True(await reader.ReadAsync());
+        return new(Convert.ToInt64(reader.GetValue(0), System.Globalization.CultureInfo.InvariantCulture), Convert.ToInt64(reader.GetValue(1), System.Globalization.CultureInfo.InvariantCulture));
     }
 }

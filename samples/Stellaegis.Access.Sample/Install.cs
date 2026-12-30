@@ -91,22 +91,28 @@ public static class Install
 
         // A person, member of the company, who reads and writes the inventory there.
         await projection.ReplaceMembershipsAsync(person, [acme]);
-        await projection.ReplaceUserGrantsAsync(person, acme, [AccessGrant.Of(InventoryOperations.Read), AccessGrant.Of(InventoryOperations.Write)]);
-        Console.WriteLine($"Person {person}: member of {acme}, items.read and items.write there.");
+        await projection.ReplaceUserGrantsAsync(person, acme, [AccessGrant.Of(SampleApplications.Inventory, InventoryOperations.Read), AccessGrant.Of(SampleApplications.Inventory, InventoryOperations.Write)]);
+        Console.WriteLine($"Person {person}: member of {acme}, inventory:items.read and inventory:items.write there.");
 
         // An operator of the platform, who purges a compartment from the shared space — with a second factor, as the
-        // inventory declares it —, asks decisions and projects. Each right carries the requirement its module declares.
+        // inventory declares it —, asks decisions about the inventory and projects. Each right names its application,
+        // and carries the requirement its module declares.
         await projection.ReplaceAdminGrantsAsync(operatorOfPlatform,
-            [AccessGrant.Of(InventoryOperations.Purge), AccessGrant.Of(AccessOperations.DecisionsRead), AccessGrant.Of(AccessOperations.GrantsRead), AccessGrant.Of(AccessOperations.GrantsWrite)]);
-        Console.WriteLine($"Operator {operatorOfPlatform}: items.purge (with a second factor), decisions.read, grants.read and grants.write in the shared space.");
+        [
+            AccessGrant.Of(SampleApplications.Inventory, InventoryOperations.Purge),
+            AccessGrant.Of(SampleApplications.Inventory, AccessOperations.DecisionsRead),
+            AccessGrant.Of(SampleApplications.Base, AccessOperations.GrantsRead),
+            AccessGrant.Of(SampleApplications.Base, AccessOperations.GrantsWrite),
+        ]);
+        Console.WriteLine($"Operator {operatorOfPlatform}: inventory:items.purge (with a second factor), inventory:decisions.read, stellaegis:grants.read and stellaegis:grants.write in the shared space.");
 
         // A client of the company, named after it, which reads the inventory there and nothing else.
-        await projection.ReplaceClientGrantsAsync("c_acme_robot", Space.Of(acme), [InventoryOperations.Read.Identity]);
-        Console.WriteLine($"Client c_acme_robot: items.read in {acme}.");
+        await projection.ReplaceClientGrantsAsync("c_acme_robot", Space.Of(acme), [Permission.Of(SampleApplications.Inventory, InventoryOperations.Read)]);
+        Console.WriteLine($"Client c_acme_robot: inventory:items.read in {acme}.");
 
         // The client of a registry, which projects the rights from another process.
-        await projection.ReplaceClientGrantsAsync("registry", Space.Shared, [AccessOperations.GrantsRead.Identity, AccessOperations.GrantsWrite.Identity]);
-        Console.WriteLine("Client registry: grants.read and grants.write in the shared space.");
+        await projection.ReplaceClientGrantsAsync("registry", Space.Shared, [Permission.Of(SampleApplications.Base, AccessOperations.GrantsRead), Permission.Of(SampleApplications.Base, AccessOperations.GrantsWrite)]);
+        Console.WriteLine("Client registry: stellaegis:grants.read and stellaegis:grants.write in the shared space.");
         return 0;
     }
 

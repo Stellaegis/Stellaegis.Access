@@ -22,8 +22,8 @@ public sealed class EndpointsTests
         var app = await WebTestHost.StartAsync(ct: Ct);
         using var scope = app.Services.CreateScope();
         var projection = scope.ServiceProvider.GetRequiredService<IAccessProjection>();
-        await projection.ReplaceClientGrantsAsync(Inventory, Space.Shared, [AccessOperations.DecisionsRead.Identity], Ct);
-        await projection.ReplaceClientGrantsAsync(Registry, Space.Shared, [AccessOperations.GrantsWrite.Identity, AccessOperations.GrantsRead.Identity], Ct);
+        await projection.ReplaceClientGrantsAsync(Inventory, Space.Shared, [AccessOperations.DecisionsRead.Here(), AccessOperations.DecisionsRead.OfBase()], Ct);
+        await projection.ReplaceClientGrantsAsync(Registry, Space.Shared, [AccessOperations.GrantsWrite.OfBase(), AccessOperations.GrantsRead.OfBase()], Ct);
         return app;
     }
 
@@ -36,42 +36,42 @@ public sealed class EndpointsTests
 
         // Projected over HTTP, read back over HTTP.
         Assert.Equal(HttpStatusCode.NoContent, (await registry.PutAsJsonAsync($"/api/access/memberships/{Jane}", new[] { "acme" }, Ct)).StatusCode);
-        Assert.Equal(HttpStatusCode.NoContent, (await registry.PutAsJsonAsync($"/api/access/user-grants/{Jane}/acme", new[] { new AccessGrant(ItemsRead.Identity), new AccessGrant(PayrollPay.Identity, true) }, Ct)).StatusCode);
-        Assert.Equal(HttpStatusCode.NoContent, (await registry.PutAsJsonAsync($"/api/access/admin-grants/{Jane}", new[] { new AccessGrant(UsersRead.Identity) }, Ct)).StatusCode);
-        Assert.Equal(HttpStatusCode.NoContent, (await registry.PutAsJsonAsync($"/api/access/client-grants/{Desktop}/acme", new[] { ItemsRead.Identity }, Ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await registry.PutAsJsonAsync($"/api/access/user-grants/{Jane}/acme", new[] { new ProjectedGrant(Warehouse, ItemsRead.Identity), new ProjectedGrant(Warehouse, PayrollPay.Identity, true) }, Ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await registry.PutAsJsonAsync($"/api/access/admin-grants/{Jane}", new[] { new ProjectedGrant(Warehouse, UsersRead.Identity) }, Ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await registry.PutAsJsonAsync($"/api/access/client-grants/{Desktop}/acme", new[] { new ProjectedPermission(Warehouse, ItemsRead.Identity) }, Ct)).StatusCode);
         Assert.Equal(["acme"], (await registry.GetFromJsonAsync<string[]>($"/api/access/memberships/{Jane}", Ct))!);
-        Assert.Equal([new AccessGrant(ItemsRead.Identity), new AccessGrant(PayrollPay.Identity, true)], (await registry.GetFromJsonAsync<AccessGrant[]>($"/api/access/user-grants/{Jane}/acme", Ct))!);
-        Assert.Equal([new AccessGrant(UsersRead.Identity)], (await registry.GetFromJsonAsync<AccessGrant[]>($"/api/access/admin-grants/{Jane}", Ct))!);
-        Assert.Equal([ItemsRead.Identity], (await registry.GetFromJsonAsync<string[]>($"/api/access/client-grants/{Desktop}/acme", Ct))!);
+        Assert.Equal([new ProjectedGrant(Warehouse, ItemsRead.Identity), new ProjectedGrant(Warehouse, PayrollPay.Identity, true)], (await registry.GetFromJsonAsync<ProjectedGrant[]>($"/api/access/user-grants/{Jane}/acme", Ct))!);
+        Assert.Equal([new ProjectedGrant(Warehouse, UsersRead.Identity)], (await registry.GetFromJsonAsync<ProjectedGrant[]>($"/api/access/admin-grants/{Jane}", Ct))!);
+        Assert.Equal([new ProjectedPermission(Warehouse, ItemsRead.Identity)], (await registry.GetFromJsonAsync<ProjectedPermission[]>($"/api/access/client-grants/{Desktop}/acme", Ct))!);
 
         // The three decisions.
-        Assert.Equal(HttpStatusCode.NoContent, (await inventory.PostAsJsonAsync("/api/access/users/decide", new UserDecisionRequest(Jane, "acme", ItemsRead.Identity), Ct)).StatusCode);
-        var denied = await inventory.PostAsJsonAsync("/api/access/users/decide", new UserDecisionRequest(Jane, "acme", ItemsWrite.Identity), Ct);
+        Assert.Equal(HttpStatusCode.NoContent, (await inventory.PostAsJsonAsync("/api/access/users/decide", new UserDecisionRequest(Jane, "acme", Warehouse, ItemsRead.Identity), Ct)).StatusCode);
+        var denied = await inventory.PostAsJsonAsync("/api/access/users/decide", new UserDecisionRequest(Jane, "acme", Warehouse, ItemsWrite.Identity), Ct);
         Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
         Assert.Equal(AccessErrors.DeniedCode, await denied.CodeOfAsync(Ct));
-        var notMember = await inventory.PostAsJsonAsync("/api/access/users/decide", new UserDecisionRequest(Jane, "globex", ItemsRead.Identity), Ct);
+        var notMember = await inventory.PostAsJsonAsync("/api/access/users/decide", new UserDecisionRequest(Jane, "globex", Warehouse, ItemsRead.Identity), Ct);
         Assert.Equal(AccessErrors.NotMemberCode, await notMember.CodeOfAsync(Ct));
-        var viaDenied = await inventory.PostAsJsonAsync("/api/access/users/decide", new UserDecisionRequest(Jane, "acme", ItemsRead.Identity, Via: Inventory), Ct);
+        var viaDenied = await inventory.PostAsJsonAsync("/api/access/users/decide", new UserDecisionRequest(Jane, "acme", Warehouse, ItemsRead.Identity, Via: Inventory), Ct);
         Assert.Equal(AccessErrors.ViaDeniedCode, await viaDenied.CodeOfAsync(Ct));
-        Assert.Equal(HttpStatusCode.NoContent, (await inventory.PostAsJsonAsync("/api/access/users/decide", new UserDecisionRequest(Jane, "acme", ItemsRead.Identity, Via: Desktop), Ct)).StatusCode);
-        var withoutSecondFactor = await inventory.PostAsJsonAsync("/api/access/users/decide", new UserDecisionRequest(Jane, "acme", PayrollPay.Identity), Ct);
+        Assert.Equal(HttpStatusCode.NoContent, (await inventory.PostAsJsonAsync("/api/access/users/decide", new UserDecisionRequest(Jane, "acme", Warehouse, ItemsRead.Identity, Via: Desktop), Ct)).StatusCode);
+        var withoutSecondFactor = await inventory.PostAsJsonAsync("/api/access/users/decide", new UserDecisionRequest(Jane, "acme", Warehouse, PayrollPay.Identity), Ct);
         Assert.Equal(AccessErrors.SecondFactorRequiredCode, await withoutSecondFactor.CodeOfAsync(Ct));
-        Assert.Equal(HttpStatusCode.NoContent, (await inventory.PostAsJsonAsync("/api/access/users/decide", new UserDecisionRequest(Jane, "acme", PayrollPay.Identity, SecondFactor: true), Ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await inventory.PostAsJsonAsync("/api/access/users/decide", new UserDecisionRequest(Jane, "acme", Warehouse, PayrollPay.Identity, SecondFactor: true), Ct)).StatusCode);
 
-        Assert.Equal(HttpStatusCode.NoContent, (await inventory.PostAsJsonAsync("/api/access/admins/decide", new AdminDecisionRequest(Jane, UsersRead.Identity), Ct)).StatusCode);
-        Assert.Equal(HttpStatusCode.Forbidden, (await inventory.PostAsJsonAsync("/api/access/admins/decide", new AdminDecisionRequest(Jane, ItemsRead.Identity), Ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await inventory.PostAsJsonAsync("/api/access/admins/decide", new AdminDecisionRequest(Jane, Warehouse, UsersRead.Identity), Ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await inventory.PostAsJsonAsync("/api/access/admins/decide", new AdminDecisionRequest(Jane, Warehouse, ItemsRead.Identity), Ct)).StatusCode);
 
-        Assert.Equal(HttpStatusCode.NoContent, (await inventory.PostAsJsonAsync("/api/access/clients/decide", new ClientDecisionRequest(Desktop, "acme", ItemsRead.Identity), Ct)).StatusCode);
-        Assert.Equal(HttpStatusCode.Forbidden, (await inventory.PostAsJsonAsync("/api/access/clients/decide", new ClientDecisionRequest(Desktop, "_shared", ItemsRead.Identity), Ct)).StatusCode);
-        Assert.Equal(HttpStatusCode.NoContent, (await inventory.PostAsJsonAsync("/api/access/clients/decide", new ClientDecisionRequest(Inventory, "_shared", AccessOperations.DecisionsRead.Identity), Ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await inventory.PostAsJsonAsync("/api/access/clients/decide", new ClientDecisionRequest(Desktop, "acme", Warehouse, ItemsRead.Identity), Ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await inventory.PostAsJsonAsync("/api/access/clients/decide", new ClientDecisionRequest(Desktop, "_shared", Warehouse, ItemsRead.Identity), Ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await inventory.PostAsJsonAsync("/api/access/clients/decide", new ClientDecisionRequest(Inventory, "_shared", Base, AccessOperations.DecisionsRead.Identity), Ct)).StatusCode);
 
         // The same three, without an operation: what the subject may do, read at once.
-        Assert.Equal(["items.read"], (await RightsAsync("users", new UserRightsRequest(Jane, "acme"))).Allowed);
-        Assert.Equal([PayrollPay.Identity], (await RightsAsync("users", new UserRightsRequest(Jane, "acme"))).AwaitingSecondFactor);
-        Assert.Equal([ItemsRead.Identity], (await RightsAsync("users", new UserRightsRequest(Jane, "acme", Via: Desktop, SecondFactor: true))).Allowed);
-        Assert.Equal([UsersRead.Identity], (await RightsAsync("admins", new AdminRightsRequest(Jane))).Allowed);
-        Assert.Equal([ItemsRead.Identity], (await RightsAsync("clients", new ClientRightsRequest(Desktop, "acme"))).Allowed);
-        Assert.Empty((await RightsAsync("clients", new ClientRightsRequest(Desktop, "_shared"))).Allowed);
+        Assert.Equal(["items.read"], (await RightsAsync("users", new UserRightsRequest(Jane, "acme", Warehouse))).Allowed);
+        Assert.Equal([PayrollPay.Identity], (await RightsAsync("users", new UserRightsRequest(Jane, "acme", Warehouse))).AwaitingSecondFactor);
+        Assert.Equal([ItemsRead.Identity], (await RightsAsync("users", new UserRightsRequest(Jane, "acme", Warehouse, Via: Desktop, SecondFactor: true))).Allowed);
+        Assert.Equal([UsersRead.Identity], (await RightsAsync("admins", new AdminRightsRequest(Jane, Warehouse))).Allowed);
+        Assert.Equal([ItemsRead.Identity], (await RightsAsync("clients", new ClientRightsRequest(Desktop, "acme", Warehouse))).Allowed);
+        Assert.Empty((await RightsAsync("clients", new ClientRightsRequest(Desktop, "_shared", Warehouse))).Allowed);
         async Task<AccessRights> RightsAsync(string domain, object question)
             => (await (await inventory.PostAsJsonAsync($"/api/access/{domain}/rights", question, Ct)).EnsureSuccessStatusCode().Content.ReadFromJsonAsync<AccessRights>(Ct))!;
 
@@ -79,7 +79,7 @@ public sealed class EndpointsTests
         Assert.Equal(HttpStatusCode.NoContent, (await registry.DeleteAsync("/api/access/compartments/acme", Ct)).StatusCode);
         Assert.Empty((await registry.GetFromJsonAsync<string[]>($"/api/access/memberships/{Jane}", Ct))!);
         Assert.Equal(HttpStatusCode.NoContent, (await registry.DeleteAsync($"/api/access/subjects/persons/{Jane}", Ct)).StatusCode);
-        Assert.Empty((await registry.GetFromJsonAsync<AccessGrant[]>($"/api/access/admin-grants/{Jane}", Ct))!);
+        Assert.Empty((await registry.GetFromJsonAsync<ProjectedGrant[]>($"/api/access/admin-grants/{Jane}", Ct))!);
         Assert.Equal(HttpStatusCode.NoContent, (await registry.DeleteAsync($"/api/access/subjects/clients/{Desktop}", Ct)).StatusCode);
     }
 
@@ -89,11 +89,15 @@ public sealed class EndpointsTests
         await using var app = await StartAsync();
 
         // The inventory asks decisions and projects nothing; the registry projects and asks nothing; a stranger does nothing.
-        Assert.Equal(HttpStatusCode.Forbidden, (await app.AsClient(Inventory).PutAsJsonAsync($"/api/access/admin-grants/{Jane}", new[] { new AccessGrant(UsersRead.Identity) }, Ct)).StatusCode);
-        Assert.Equal(HttpStatusCode.Forbidden, (await app.AsClient(Registry).PostAsJsonAsync("/api/access/admins/decide", new AdminDecisionRequest(Jane, UsersRead.Identity), Ct)).StatusCode);
-        Assert.Equal(HttpStatusCode.Forbidden, (await app.AsClient(Desktop).PostAsJsonAsync("/api/access/admins/decide", new AdminDecisionRequest(Jane, UsersRead.Identity), Ct)).StatusCode);
-        Assert.Equal(HttpStatusCode.Forbidden, (await app.AsClient(Registry).PostAsJsonAsync("/api/access/admins/rights", new AdminRightsRequest(Jane), Ct)).StatusCode);
-        Assert.Equal(HttpStatusCode.Unauthorized, (await app.GetTestClient().PostAsJsonAsync("/api/access/admins/decide", new AdminDecisionRequest(Jane, UsersRead.Identity), Ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await app.AsClient(Inventory).PutAsJsonAsync($"/api/access/admin-grants/{Jane}", new[] { new ProjectedGrant(Warehouse, UsersRead.Identity) }, Ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await app.AsClient(Registry).PostAsJsonAsync("/api/access/admins/decide", new AdminDecisionRequest(Jane, Warehouse, UsersRead.Identity), Ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await app.AsClient(Desktop).PostAsJsonAsync("/api/access/admins/decide", new AdminDecisionRequest(Jane, Warehouse, UsersRead.Identity), Ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await app.AsClient(Registry).PostAsJsonAsync("/api/access/admins/rights", new AdminRightsRequest(Jane, Warehouse), Ct)).StatusCode);
+        var asker = await app.AsClient(Inventory).PostAsJsonAsync("/api/access/admins/decide", new AdminDecisionRequest(Jane, Payroll, UsersRead.Identity), Ct);
+        Assert.Equal(HttpStatusCode.Forbidden, asker.StatusCode);
+        Assert.Equal(AccessErrors.AskerDeniedCode, await asker.CodeOfAsync(Ct));
+        Assert.Equal(HttpStatusCode.Forbidden, (await app.AsClient(Inventory).PostAsJsonAsync("/api/access/admins/rights", new AdminRightsRequest(Jane, Payroll), Ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await app.GetTestClient().PostAsJsonAsync("/api/access/admins/decide", new AdminDecisionRequest(Jane, Warehouse, UsersRead.Identity), Ct)).StatusCode);
     }
 
     [Fact]
@@ -103,21 +107,25 @@ public sealed class EndpointsTests
         var registry = app.AsClient(Registry);
         var inventory = app.AsClient(Inventory);
 
-        var badCompartment = await inventory.PostAsJsonAsync("/api/access/users/decide", new UserDecisionRequest(Jane, "Not-A-Compartment", ItemsRead.Identity), Ct);
+        var badCompartment = await inventory.PostAsJsonAsync("/api/access/users/decide", new UserDecisionRequest(Jane, "Not-A-Compartment", Warehouse, ItemsRead.Identity), Ct);
         Assert.Equal(HttpStatusCode.BadRequest, badCompartment.StatusCode);
         Assert.Equal("Decision.Invalid", await badCompartment.CodeOfAsync(Ct));
-        Assert.Equal(HttpStatusCode.BadRequest, (await inventory.PostAsJsonAsync("/api/access/admins/decide", new AdminDecisionRequest(Jane, "Items.Read"), Ct)).StatusCode);
-        Assert.Equal(HttpStatusCode.BadRequest, (await inventory.PostAsJsonAsync("/api/access/clients/decide", new ClientDecisionRequest(Desktop, "shared space", ItemsRead.Identity), Ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await inventory.PostAsJsonAsync("/api/access/admins/decide", new AdminDecisionRequest(Jane, Warehouse, "Items.Read"), Ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await inventory.PostAsJsonAsync("/api/access/clients/decide", new ClientDecisionRequest(Desktop, "shared space", Warehouse, ItemsRead.Identity), Ct)).StatusCode);
 
-        Assert.Equal(HttpStatusCode.BadRequest, (await inventory.PostAsJsonAsync("/api/access/users/rights", new UserRightsRequest(Jane, "Not-A-Compartment"), Ct)).StatusCode);
-        Assert.Equal(HttpStatusCode.BadRequest, (await inventory.PostAsJsonAsync("/api/access/admins/rights", new AdminRightsRequest(" "), Ct)).StatusCode);
-        Assert.Equal(HttpStatusCode.BadRequest, (await inventory.PostAsJsonAsync("/api/access/clients/rights", new ClientRightsRequest(Desktop, "shared space"), Ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await inventory.PostAsJsonAsync("/api/access/users/rights", new UserRightsRequest(Jane, "Not-A-Compartment", Warehouse), Ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await inventory.PostAsJsonAsync("/api/access/admins/rights", new AdminRightsRequest(" ", Warehouse), Ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await inventory.PostAsJsonAsync("/api/access/clients/rights", new ClientRightsRequest(Desktop, "shared space", Warehouse), Ct)).StatusCode);
 
-        var badSnapshot = await registry.PutAsJsonAsync($"/api/access/user-grants/{Jane}/acme", new[] { new AccessGrant("items read") }, Ct);
+        var badSnapshot = await registry.PutAsJsonAsync($"/api/access/user-grants/{Jane}/acme", new[] { new ProjectedGrant(Warehouse, "items read") }, Ct);
         Assert.Equal(HttpStatusCode.BadRequest, badSnapshot.StatusCode);
         Assert.Equal("Projection.Invalid", await badSnapshot.CodeOfAsync(Ct));
-        // The rights of a person are rights, no longer bare operations: the form of 5.x is refused.
+        // The rights are named with their application: a bare operation, the form of earlier versions, is refused.
         Assert.Equal(HttpStatusCode.BadRequest, (await registry.PutAsJsonAsync($"/api/access/admin-grants/{Jane}", new[] { UsersRead.Identity }, Ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await registry.PutAsJsonAsync($"/api/access/admin-grants/{Jane}", new[] { new { operation = "users.read" } }, Ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await registry.PutAsJsonAsync($"/api/access/client-grants/{Desktop}/acme", new[] { new ProjectedPermission("admin", "users.read") }, Ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await inventory.PostAsJsonAsync("/api/access/admins/decide", new { subject = Jane, operation = "users.read" }, Ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await inventory.PostAsJsonAsync("/api/access/admins/rights", new { subject = Jane }, Ct)).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await registry.PutAsJsonAsync($"/api/access/memberships/{Jane}", new[] { "Acme" }, Ct)).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await registry.DeleteAsync("/api/access/compartments/Acme", Ct)).StatusCode);
     }
@@ -128,13 +136,22 @@ public sealed class EndpointsTests
         var events = new CapturingEventPublisher();
         await using var app = await WebTestHost.StartAsync(configure: builder => builder.Services.AddSingleton<IEventPublisher>(events), ct: Ct);
         using (var scope = app.Services.CreateScope())
-            await scope.ServiceProvider.GetRequiredService<IAccessProjection>().ReplaceClientGrantsAsync(Registry, Space.Shared, [AccessOperations.GrantsWrite.Identity], Ct);
+            await scope.ServiceProvider.GetRequiredService<IAccessProjection>().ReplaceClientGrantsAsync(Registry, Space.Shared, [AccessOperations.GrantsWrite.OfBase()], Ct);
         events.Events.Clear();
 
-        Assert.Equal(HttpStatusCode.NoContent, (await app.AsClient(Registry).PutAsJsonAsync($"/api/access/user-grants/{Jane}/acme", new[] { new AccessGrant(ItemsRead.Identity) }, Ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await app.AsClient(Registry).PutAsJsonAsync($"/api/access/user-grants/{Jane}/acme", new[] { new ProjectedGrant(Warehouse, ItemsRead.Identity) }, Ct)).StatusCode);
 
         var changed = Assert.IsType<GrantsChangedEvent>(Assert.Single(events.Events));
         Assert.Equal(AccessSubject.Person(Jane), changed.Subject);
         Assert.Equal(Acme, changed.Compartment);
+    }
+
+    [Fact]
+    public async Task A_host_that_opens_the_questions_on_its_private_network_asks_nobody_who_they_are()
+    {
+        await using var app = await WebTestHost.StartAsync(app => app.MapGroup("/private").MapAccessDecisionEndpoints().AllowAnonymous(), ct: Ct);
+
+        var answer = await app.GetTestClient().PostAsJsonAsync("/private/access/admins/decide", new AdminDecisionRequest(Jane, Warehouse, UsersRead.Identity), Ct);
+        Assert.Equal(AccessErrors.NotMemberCode, await answer.CodeOfAsync(Ct));
     }
 }

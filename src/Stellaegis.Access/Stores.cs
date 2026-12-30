@@ -26,19 +26,18 @@ public interface IMembershipStore
 }
 
 /// <summary>
-/// Where the rights of persons in compartments are kept: one row per <c>(subject, compartment, operation)</c>, the
-/// operation by its identity, <c>target.name</c>, with whether it requires a second factor. Replaced by snapshot, a
-/// compartment at a time.
+/// Where the rights of persons in compartments are kept: one row per <c>(subject, compartment, application,
+/// operation)</c>, with whether it requires a second factor. Replaced by snapshot, a compartment at a time.
 /// </summary>
 public interface IUserGrantStore
 {
-    /// <summary>The right of the person on the operation in the compartment, or <see langword="null"/> when they do not hold it.</summary>
-    Task<AccessGrant?> FindAsync(string subject, Compartment compartment, string operation, CancellationToken cancellationToken = default);
+    /// <summary>The right of the person on the permission in the compartment, or <see langword="null"/> when they do not hold it.</summary>
+    Task<AccessGrant?> FindAsync(string subject, Compartment compartment, Permission permission, CancellationToken cancellationToken = default);
 
-    /// <summary>The rights of the person in the compartment, by operation identity.</summary>
+    /// <summary>The rights of the person in the compartment, in the order of their permissions.</summary>
     Task<IReadOnlyList<AccessGrant>> ListAsync(string subject, Compartment compartment, CancellationToken cancellationToken = default);
 
-    /// <summary>Replaces the rights of the person in the compartment by <paramref name="grants"/>, one per operation; empty removes them all.</summary>
+    /// <summary>Replaces the rights of the person in the compartment by <paramref name="grants"/>, one per permission; empty removes them all.</summary>
     Task ReplaceAsync(string subject, Compartment compartment, IReadOnlyCollection<AccessGrant> grants, CancellationToken cancellationToken = default);
 
     /// <summary>Removes every right granted in the compartment, once it is terminated.</summary>
@@ -49,22 +48,22 @@ public interface IUserGrantStore
 }
 
 /// <summary>
-/// Where the rights of the operators of the platform are kept: one row per <c>(subject, operation)</c>, the shared
-/// space implicit, with whether it requires a second factor. A person with any row here is admitted in the shared
+/// Where the rights of the operators of the platform are kept: one row per <c>(subject, application, operation)</c>, the
+/// shared space implicit, with whether it requires a second factor. A person with any row here is admitted in the shared
 /// space. Replaced by snapshot.
 /// </summary>
 public interface IAdminGrantStore
 {
-    /// <summary>The right of the person on the operation in the shared space, or <see langword="null"/> when they do not hold it.</summary>
-    Task<AccessGrant?> FindAsync(string subject, string operation, CancellationToken cancellationToken = default);
+    /// <summary>The right of the person on the permission in the shared space, or <see langword="null"/> when they do not hold it.</summary>
+    Task<AccessGrant?> FindAsync(string subject, Permission permission, CancellationToken cancellationToken = default);
 
     /// <summary>Whether the person holds any operation in the shared space — is an operator of the platform.</summary>
     Task<bool> HasAnyAsync(string subject, CancellationToken cancellationToken = default);
 
-    /// <summary>The rights of the person in the shared space, by operation identity.</summary>
+    /// <summary>The rights of the person in the shared space, in the order of their permissions.</summary>
     Task<IReadOnlyList<AccessGrant>> ListAsync(string subject, CancellationToken cancellationToken = default);
 
-    /// <summary>Replaces the rights of the person in the shared space by <paramref name="grants"/>, one per operation; empty removes them all.</summary>
+    /// <summary>Replaces the rights of the person in the shared space by <paramref name="grants"/>, one per permission; empty removes them all.</summary>
     Task ReplaceAsync(string subject, IReadOnlyCollection<AccessGrant> grants, CancellationToken cancellationToken = default);
 
     /// <summary>Removes every right of the person in the shared space.</summary>
@@ -72,24 +71,24 @@ public interface IAdminGrantStore
 }
 
 /// <summary>
-/// Where the rights of clients are kept: one row per <c>(client, space, operation)</c>, the space a compartment or
-/// the shared space. A client with any row in a space is admitted in it: a client of a compartment has rights in
+/// Where the rights of clients are kept: one row per <c>(client, space, application, operation)</c>, the space a
+/// compartment or the shared space. A client with any row in a space is admitted in it: a client of a compartment has rights in
 /// its own compartment and nowhere else, a client of the platform in the shared space. Replaced by snapshot, a
 /// space at a time.
 /// </summary>
 public interface IClientGrantStore
 {
-    /// <summary>Whether the client holds the operation in the space.</summary>
-    Task<bool> HoldsAsync(string clientId, Space space, string operation, CancellationToken cancellationToken = default);
+    /// <summary>Whether the client holds the permission in the space.</summary>
+    Task<bool> HoldsAsync(string clientId, Space space, Permission permission, CancellationToken cancellationToken = default);
 
     /// <summary>Whether the client holds any operation in the space — is admitted in it.</summary>
     Task<bool> HasAnyAsync(string clientId, Space space, CancellationToken cancellationToken = default);
 
-    /// <summary>The operations the client holds in the space, by identity.</summary>
-    Task<IReadOnlyList<string>> ListAsync(string clientId, Space space, CancellationToken cancellationToken = default);
+    /// <summary>The permissions the client holds in the space, in their order.</summary>
+    Task<IReadOnlyList<Permission>> ListAsync(string clientId, Space space, CancellationToken cancellationToken = default);
 
-    /// <summary>Replaces the rights of the client in the space by <paramref name="operations"/>; empty removes them all.</summary>
-    Task ReplaceAsync(string clientId, Space space, IReadOnlyCollection<string> operations, CancellationToken cancellationToken = default);
+    /// <summary>Replaces the rights of the client in the space by <paramref name="permissions"/>; empty removes them all.</summary>
+    Task ReplaceAsync(string clientId, Space space, IReadOnlyCollection<Permission> permissions, CancellationToken cancellationToken = default);
 
     /// <summary>Removes every right granted in the compartment, once it is terminated.</summary>
     Task RemoveCompartmentAsync(Compartment compartment, CancellationToken cancellationToken = default);

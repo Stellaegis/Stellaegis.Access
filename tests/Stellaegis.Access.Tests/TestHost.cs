@@ -63,6 +63,20 @@ internal static class Fixtures
     public static readonly Actor JaneActor = Actor.Parse(Jane);
     public const string Desktop = "c_acme_desktop";
     public const string Inventory = "inventory";
+
+    /// <summary>The application the modules of the tests are mounted in, and another that mounts the same.</summary>
+    public const string Warehouse = "warehouse";
+    public const string Payroll = "payroll";
+
+    /// <summary>The application of the base itself, whose routes are those of Access.</summary>
+    public const string Base = "stellaegis";
+
+    /// <summary>The operation in the application of the tests.</summary>
+    public static Permission Here(this Operation operation) => Permission.Of(Warehouse, operation);
+
+    /// <summary>The operation in the application of the base.</summary>
+    public static Permission OfBase(this Operation operation) => Permission.Of(Base, operation);
+
     public static readonly Operation ItemsRead = new("items", "read", OperationKind.Read);
     public static readonly Operation ItemsWrite = new("items", "write", OperationKind.Write);
     public static readonly Operation UsersRead = new("users", "read", OperationKind.Read);

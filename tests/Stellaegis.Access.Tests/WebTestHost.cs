@@ -76,7 +76,7 @@ internal static class WebTestHost
         return Actor.TryParseClaim(value, out var actor) ? actor : null;   // a token naming job:… names nobody, and fails the request
     }
 
-    /// <summary>The host started with the routes of the two test modules and those of Access, one policy per operation.</summary>
+    /// <summary>The host started with the routes of the two test modules and those of Access, one policy per permission.</summary>
     public static async Task<WebApplication> StartAsync(Action<WebApplication>? more = null, Action<WebApplicationBuilder>? configure = null, CancellationToken ct = default)
     {
         var builder = Builder();
@@ -85,23 +85,23 @@ internal static class WebTestHost
         app.UseAuthentication();
         app.UseAuthorization();
 
-        var items = app.MapGroup("/api/orgs/{org}").MapGroup("/items").BelongsTo<ItemsModule>().RequireRequestContext().LoadsNoResource();
+        var items = app.MapGroup("/api/orgs/{org}").OfApplication(Fixtures.Warehouse).MapGroup("/items").BelongsTo<ItemsModule>().RequireRequestContext().LoadsNoResource();
         items.MapGet("/", (IRequestContext context) => Results.Ok(new Seen(context.Actor.Value, context.Actor.Via?.Value, context.Space!.ToSegment())))
             .WithMetadata(Fixtures.ItemsRead);
         items.MapPost("/", (IRequestContext context) => Results.Ok(new Seen(context.Actor.Value, context.Actor.Via?.Value, context.Space!.ToSegment())))
             .WithMetadata(Fixtures.ItemsWrite);
 
-        var admin = app.MapGroup("/api/admin/items").BelongsTo<ItemsModule>().RequireRequestContext().ActsOnSpaces().LoadsNoResource();
+        var admin = app.MapGroup("/api/admin/items").OfApplication(Fixtures.Warehouse).BelongsTo<ItemsModule>().RequireRequestContext().ActsOnSpaces().LoadsNoResource();
         admin.MapDelete("/compartments/{compartment}", (Compartment compartment, IRequestContext context) => Results.Ok(new Seen(context.Actor.Value, null, compartment.Value)))
             .WithMetadata(ItemsModule.Purge);
 
-        var tools = app.MapGroup("/api/tools").BelongsTo<ToolsModule>().LoadsNoResource();
+        var tools = app.MapGroup("/api/tools").OfApplication(Fixtures.Warehouse).BelongsTo<ToolsModule>().LoadsNoResource();
         tools.MapGet("/", () => Results.Ok()).WithMetadata(ToolsModule.Read);
 
-        app.MapGroup("/api").MapAccessDecisionEndpoints().RequireAuthorizationPerOperation(op => op.ToString());
-        app.MapGroup("/api").MapAccessProjectionEndpoints().RequireAuthorizationPerOperation(op => op.ToString());
+        app.MapGroup("/api").OfApplication(Fixtures.Base).MapAccessDecisionEndpoints().RequireAuthorizationPerPermission();
+        app.MapGroup("/api").OfApplication(Fixtures.Base).MapAccessProjectionEndpoints().RequireAuthorizationPerPermission();
         foreach (var group in new[] { items, admin, tools })
-            group.RequireAuthorizationPerOperation(op => op.ToString());
+            group.RequireAuthorizationPerPermission();
 
         more?.Invoke(app);
         await app.StartAsync(ct);

@@ -17,6 +17,13 @@ public static class SampleFrame
     public static readonly ApplicationFrame Value = ApplicationFrame.SingleCompartment(Company).WithSharedSpace();
 }
 
+/// <summary>The applications of the example: its own, and the base, whose operations are those of Access.</summary>
+public static class SampleApplications
+{
+    public const string Inventory = "inventory";
+    public const string Base = "stellaegis";
+}
+
 /// <summary>
 /// The module of the example, compartmented: an inventory of items, held per compartment. It declares its
 /// operations, labels its routes with them, and decides nothing — Access does.

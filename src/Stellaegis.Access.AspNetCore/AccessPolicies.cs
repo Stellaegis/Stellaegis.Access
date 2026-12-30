@@ -13,27 +13,22 @@ using Stellaegis.Primitives.AspNetCore;
 namespace Stellaegis.Access.AspNetCore;
 
 /// <summary>
-/// The requirement behind a policy named after an operation: that Access decides yes for the actor of the request,
-/// in the space of the request, for this operation. One policy per operation, which
-/// <c>RequireAuthorizationPerOperation(op => op.ToString())</c> of Primitives names on every labelled route.
+/// The requirement behind a policy named after a permission: that Access decides yes for the actor of the request,
+/// in the space of the request, for this operation of this application. One policy per permission, which
+/// <c>RequireAuthorizationPerPermission()</c> of Primitives names on every labelled route.
 /// </summary>
-public sealed class AccessRequirement : IAuthorizationRequirement
+public sealed class AccessRequirement(Permission permission) : IAuthorizationRequirement
 {
-    /// <summary>Wraps the identity of an operation, <c>target.name</c>, as a requirement.</summary>
-    /// <exception cref="ArgumentException"><paramref name="operation"/> is not an operation identity.</exception>
-    public AccessRequirement(string operation)
-        => Operation = Guard.Satisfies(operation, OperationIdentities.IsIdentity, $"'{operation}' is not an operation identity: {OperationIdentities.Rule}.");
-
-    /// <summary>The identity of the operation, <c>target.name</c>.</summary>
-    public string Operation { get; }
+    /// <summary>What the route requires: an operation, in the application the route belongs to.</summary>
+    public Permission Permission { get; } = Guard.NotNull(permission);
 
     /// <inheritdoc/>
-    public override string ToString() => Operation;
+    public override string ToString() => Permission.ToString();
 }
 
 /// <summary>
-/// The policy provider of a host whose rights are Access: a policy whose name is an operation identity —
-/// <c>documents.read</c>, <c>users.write</c> — requires an authenticated user and the decision of Access; any other
+/// The policy provider of a host whose rights are Access: a policy whose name is a permission —
+/// <c>invoicing:documents.read</c> — requires an authenticated user and the decision of Access; any other
 /// name is left to ASP.NET Core's default provider, so the host's own policies keep working beside.
 /// </summary>
 internal sealed class AccessPolicyProvider(IOptions<AuthorizationOptions> options) : IAuthorizationPolicyProvider
@@ -46,12 +41,12 @@ internal sealed class AccessPolicyProvider(IOptions<AuthorizationOptions> option
 
     public Task<AuthorizationPolicy?> GetPolicyAsync(string policyName)
     {
-        if (!OperationIdentities.IsIdentity(policyName))
+        if (!Permission.TryParse(policyName, out var permission))
             return _default.GetPolicyAsync(policyName);
 
         var policy = new AuthorizationPolicyBuilder()
             .RequireAuthenticatedUser()
-            .AddRequirements(new AccessRequirement(policyName))
+            .AddRequirements(new AccessRequirement(permission))
             .Build();
         return Task.FromResult<AuthorizationPolicy?>(policy);
     }
@@ -99,7 +94,7 @@ internal sealed class AccessRequirementHandler(
         var http = context.Resource as HttpContext ?? accessor.HttpContext;
         if (http is null)
         {
-            logger.LogWarning("Access cannot decide {Operation} outside an HTTP request: the requirement is left unmet.", requirement.Operation);
+            logger.LogWarning("Access cannot decide {Permission} outside an HTTP request: the requirement is left unmet.", requirement.Permission);
             return;
         }
 
@@ -107,22 +102,11 @@ internal sealed class AccessRequirementHandler(
         if (request is null)
             return;
 
-        var operation = http.GetOperation() is { } labelled && labelled.Identity == requirement.Operation
-            ? labelled
-            : OperationOf(requirement.Operation);
-        var result = await decision.DecideAsync(request.Subject, request.Via, request.Space, operation, request.SecondFactor, http.RequestAborted).ConfigureAwait(false);
+        var result = await decision.DecideAsync(request.Subject, request.Via, request.Space, requirement.Permission, request.SecondFactor, http.RequestAborted).ConfigureAwait(false);
         if (result.IsSuccess)
             context.Succeed(requirement);
         else
             context.Fail(new AccessRefusal(this, result.Error!));
-    }
-
-    // A policy required by hand, [Authorize(Policy = "items.read")], names an identity without a kind: the kind
-    // plays no part in the decision, which reads identities.
-    private static Operation OperationOf(string identity)
-    {
-        var dot = identity.IndexOf('.', StringComparison.Ordinal);
-        return new Operation(identity[..dot], identity[(dot + 1)..], OperationKind.Read);
     }
 }
 
@@ -270,17 +254,17 @@ internal static class Callers
 public static class AccessPoliciesServiceCollectionExtensions
 {
     /// <summary>
-    /// Makes Access answer every policy named after an operation: the policy provider that recognizes an operation
-    /// identity, the handler that reads the request and asks <see cref="IAccessDecision"/>, and the startup check
+    /// Makes Access answer every policy named after a permission: the policy provider that recognizes a permission, the
+    /// handler that reads the request and asks <see cref="IAccessDecision"/>, and the startup check
     /// of Primitives. The decision comes from what the host registered under <see cref="IAccessDecision"/>: Access in
     /// process (<c>AddStellaegisAccessPostgreSQL</c>, <c>AddStellaegisAccessInMemory</c>), or over HTTP
     /// (<c>AddStellaegisAccessClient</c> of <c>Stellaegis.Access.Client</c>).
     /// <code>
     /// builder.Services.AddStellaegisAccessPostgreSQL(builder.Configuration).AddStellaegisAccessPolicies();
     /// ...
-    /// app.MapGroup("/api").MapDocumentsEndpoints().RequireAuthorizationPerOperation(op => op.ToString());
+    /// app.MapGroup("/api/invoicing").OfApplication("invoicing").MapDocumentsEndpoints().RequireAuthorizationPerPermission();
     /// </code>
-    /// Any policy whose name is not an operation identity keeps going to ASP.NET Core's default provider. A refusal of
+    /// Any policy whose name is not a permission keeps going to ASP.NET Core's default provider. A refusal of
     /// Access is answered as problem details with its code, 403, in place of ASP.NET Core's handler of the outcomes; a
     /// host that registered its own <see cref="IAuthorizationMiddlewareResultHandler"/> keeps it, and answers the
     /// refusals itself — the error is on <see cref="AccessRefusal"/>.

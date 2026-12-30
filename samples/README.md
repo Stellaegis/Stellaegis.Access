@@ -2,7 +2,7 @@
 
 What an application assembled on `Stellaegis.Access` looks like: an enterprise host — one compartment, the company
 `acme`, and the shared space of the platform — whose rights are Access, in process on PostgreSQL. It has a module of
-its own, the inventory, with three routes under their operations; it maps the decision and projection routes of
+its own, the inventory, with three routes under their operations, in the application `inventory`; it maps the decision and projection routes of
 Access as a server apart would call them; and it mints its own demonstration tokens, so that everything plays with
 `curl`. One project, `Stellaegis.Access.Sample`, port 7121.
 
@@ -26,10 +26,13 @@ schema under the administration connection, then projects the rights the example
 
 | Subject | Kind | Where | Rights |
 | --- | --- | --- | --- |
-| `3f2504e04f8941d39a0c0305e82c3301` (`Sample:Person`) | a person | member of `acme` | `items.read`, `items.write` in `acme` |
-| `9b1deb4d3b7d4bad9bdd2b0d7b3dcb6d` (`Sample:Operator`) | a person | the shared space | `items.purge` — with a second factor, as the inventory declares it —, `decisions.read`, `grants.read`, `grants.write` |
-| `c_acme_robot` | a client of the company | `acme` | `items.read` |
-| `registry` | the client of a registry | the shared space | `grants.read`, `grants.write` |
+| `3f2504e04f8941d39a0c0305e82c3301` (`Sample:Person`) | a person | member of `acme` | `inventory:items.read`, `inventory:items.write` in `acme` |
+| `9b1deb4d3b7d4bad9bdd2b0d7b3dcb6d` (`Sample:Operator`) | a person | the shared space | `inventory:items.purge` — with a second factor, as the inventory declares it —, `inventory:decisions.read`, `stellaegis:grants.read`, `stellaegis:grants.write` |
+| `c_acme_robot` | a client of the company | `acme` | `inventory:items.read` |
+| `registry` | the client of a registry | the shared space | `stellaegis:grants.read`, `stellaegis:grants.write` |
+
+A right names the application it is granted in: `inventory` is the example's own, `stellaegis` the base, whose
+operations are those of Access.
 
 Run again, it changes nothing — or it puts back what the play below changed, snapshots replacing themselves.
 
@@ -94,17 +97,18 @@ The projection, as a registry in another process does it — a snapshot replacin
 which changes the next answer at once:
 
 ```powershell
-curl.exe -sk -X PUT "$base/api/access/user-grants/3f2504e04f8941d39a0c0305e82c3301/acme" -H "Authorization: Bearer $registry" -H "Content-Type: application/json" -d '[{"operation":"items.read","requiresSecondFactor":false}]' -w "%{http_code}"
+curl.exe -sk -X PUT "$base/api/access/user-grants/3f2504e04f8941d39a0c0305e82c3301/acme" -H "Authorization: Bearer $registry" -H "Content-Type: application/json" -d '[{"application":"inventory","operation":"items.read","requiresSecondFactor":false}]' -w "%{http_code}"
 curl.exe -sk -X POST "$base/api/items" -H "Authorization: Bearer $person" -H "Content-Type: application/json" -d '{"name":"bolt"}' -w "%{http_code}"   # 403 now
-curl.exe -sk "$base/api/access/user-grants/3f2504e04f8941d39a0c0305e82c3301/acme" -H "Authorization: Bearer $registry"   # [{"operation":"items.read","requiresSecondFactor":false}]
+curl.exe -sk "$base/api/access/user-grants/3f2504e04f8941d39a0c0305e82c3301/acme" -H "Authorization: Bearer $registry"   # [{"application":"inventory","operation":"items.read","requiresSecondFactor":false}]
 ```
 
 And a decision asked over HTTP, as a resource server apart would, saying whether the person's session proved a
-second factor — the operator holds `decisions.read`, the robot does not:
+second factor — the operator holds `inventory:decisions.read`, and asks about the inventory only; the robot asks about
+nothing (403, `Access.AskerDenied`):
 
 ```powershell
-curl.exe -sk -X POST "$base/api/access/users/decide" -H "Authorization: Bearer $operator" -H "Content-Type: application/json" -d '{"subject":"3f2504e04f8941d39a0c0305e82c3301","compartment":"acme","operation":"items.write","secondFactor":false}'
-curl.exe -sk -X POST "$base/api/access/users/decide" -H "Authorization: Bearer $robot" -H "Content-Type: application/json" -d '{"subject":"3f2504e04f8941d39a0c0305e82c3301","compartment":"acme","operation":"items.read"}' -w "%{http_code}"
+curl.exe -sk -X POST "$base/api/access/users/decide" -H "Authorization: Bearer $operator" -H "Content-Type: application/json" -d '{"subject":"3f2504e04f8941d39a0c0305e82c3301","compartment":"acme","application":"inventory","operation":"items.write","secondFactor":false}'
+curl.exe -sk -X POST "$base/api/access/users/decide" -H "Authorization: Bearer $robot" -H "Content-Type: application/json" -d '{"subject":"3f2504e04f8941d39a0c0305e82c3301","compartment":"acme","application":"inventory","operation":"items.read"}' -w "%{http_code}"
 ```
 
 `dotnet run -- install` puts the rights back.

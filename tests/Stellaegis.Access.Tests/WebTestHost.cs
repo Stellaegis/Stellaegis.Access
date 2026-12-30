@@ -152,11 +152,11 @@ internal static class WebTestHost
         {
             var claims = new List<Claim>();
             if (Request.Headers.TryGetValue(PersonHeader, out var person))
-                claims.Add(new Claim("sub", person.ToString()));
+                claims.AddRange([new Claim("sub", person.ToString()), new Claim("client_id", "screens")]);   // the client the person signed in through
             else if (Request.Headers.TryGetValue(ClientHeader, out var client))
                 claims.Add(new Claim("client_id", client.ToString()));
             else if (AuthenticationHeaderValue.TryParse(Request.Headers.Authorization, out var bearer) && bearer.Scheme == "Bearer" && bearer.Parameter is { } token)
-                claims.Add(new Claim("client_id", token));
+                claims.AddRange([new Claim("sub", token), new Claim("client_id", token)]);   // as Stellaegis.Issuer writes the token of a service
             else
                 return Task.FromResult(AuthenticateResult.NoResult());
             if (Request.Headers.TryGetValue(ViaHeader, out var via))

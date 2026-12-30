@@ -216,7 +216,7 @@ internal static class Callers
     // actor, by Actor.TryParseClaim: a token naming a job names no subject, and is refused.
     private static (AccessSubject? Subject, AccessSubject? Via) FromPrincipal(ClaimsPrincipal user)
     {
-        if (user.FindFirst("client_id")?.Value is { } clientId && (user.FindFirst("sub") is null && user.FindFirst(ClaimTypes.NameIdentifier) is null))
+        if (ClientOf(user) is { } clientId)
             return (Actor.TryParseClaim(clientId, out _) ? AccessSubject.Client(clientId) : null, ViaOf(user));
         var subject = user.FindFirst("sub")?.Value ?? user.FindFirst(ClaimTypes.NameIdentifier)?.Value
             ?? throw new InvalidOperationException(
@@ -225,10 +225,17 @@ internal static class Callers
         return (Actor.TryParseClaim(subject, out _) ? AccessSubject.Person(subject) : null, ViaOf(user));
     }
 
-    // A principal is a client when it names a client_id and no person: a token of a client acting for a person
-    // carries the person in sub and the client in act.
-    private static bool IsClient(ClaimsPrincipal user, Actor actor)
-        => user.FindFirst("client_id")?.Value == actor.Value && user.FindFirst("sub") is null && user.FindFirst(ClaimTypes.NameIdentifier) is null;
+    private static bool IsClient(ClaimsPrincipal user, Actor actor) => ClientOf(user) == actor.Value;
+
+    // A principal is a client when its client_id is its subject too, as the token of a service has it (RFC 9068, § 2.2),
+    // or when it names no subject. A person's token names in client_id the client they signed in through, and themselves
+    // in sub; the token of a client acting for a person, the person in sub and the client in act.
+    private static string? ClientOf(ClaimsPrincipal user)
+    {
+        var client = user.FindFirst("client_id")?.Value;
+        var subject = user.FindFirst("sub")?.Value ?? user.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+        return subject is null || string.Equals(subject, client, StringComparison.Ordinal) ? client : null;
+    }
 
     // The act claim of a token exchange: the acting party's identifier, or an object naming it in sub.
     private static AccessSubject? ViaOf(ClaimsPrincipal user)

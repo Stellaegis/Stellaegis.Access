@@ -158,8 +158,9 @@ exactly in the situation of any member: the rights of the shared space grant not
 ### Where the actor comes from
 
 From the request context when the route reads one — the host chooses the claim —, from the principal otherwise:
-`client_id` makes a client, `sub` then `NameIdentifier` a person; the kind is named from the principal, not guessed
-from the form of the value. The client acting on the actor's behalf is the `Actor.Via` of the context, or the
+a `client_id` alone, or equal to the `sub` as in the token of a service (RFC 9068), makes a client; `sub` then
+`NameIdentifier` a person, whose `client_id` is the client they signed in through; the kind is named from the principal,
+not guessed from the form of the value. The client acting on the actor's behalf is the `Actor.Via` of the context, or the
 `act` claim.
 
 ⚠ The default actor source of Primitives reads `sub` and `NameIdentifier` only. A host that serves clients on

@@ -18,6 +18,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `decisions.read`, beside the three decisions; `Stellaegis.Access.Client` answers `IAccessRights` through them, so that
   a host apart from Access builds its menus as one that holds it.
 
+### Fixed
+
+- **The token of a service names a client.** `Stellaegis.Issuer` writes the client id in `sub` as in `client_id`, after
+  RFC 9068, and Access read any `sub` as a person: a service holding its rights was refused with `Access.NotMember`. A
+  `sub` equal to the `client_id` is now a client; a person's token, whose `client_id` is another, stays a person.
+
 ## [6.1.2] — 2026-11-16
 
 On `Stellaegis.Primitives` 6.0.0, whose `Stellaegis.Primitives.Data` no longer references Dapper: an application

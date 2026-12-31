@@ -11,7 +11,7 @@ internal sealed class MembershipRepository(NpgsqlConnection connection, Func<Npg
     public async Task<bool> ExistsAsync(string subject, string compartment, CancellationToken cancellationToken)
     {
         await using var command = new NpgsqlCommand(
-            "select exists (select 1 from authz.memberships where subject = @subject and compartment = @compartment)",
+            "select exists (select 1 from authz.memberships where subject = @subject and compartment = @compartment) and not exists (select 1 from authz.suspended_compartments where compartment = @compartment)",
             connection, transaction());
         command.Parameters.Add("subject", NpgsqlDbType.Text).Value = subject;
         command.Parameters.Add("compartment", NpgsqlDbType.Text).Value = compartment;
@@ -21,7 +21,7 @@ internal sealed class MembershipRepository(NpgsqlConnection connection, Func<Npg
     public async Task<IReadOnlyList<string>> ListAsync(string subject, CancellationToken cancellationToken)
     {
         await using var command = new NpgsqlCommand(
-            "select compartment from authz.memberships where subject = @subject order by compartment",
+            "select compartment from authz.memberships m where subject = @subject and not exists (select 1 from authz.suspended_compartments s where s.compartment = m.compartment) order by compartment",
             connection, transaction());
         command.Parameters.Add("subject", NpgsqlDbType.Text).Value = subject;
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
@@ -41,6 +41,28 @@ internal sealed class MembershipRepository(NpgsqlConnection connection, Func<Npg
             connection, transaction());
         command.Parameters.Add("subject", NpgsqlDbType.Text).Value = subject;
         command.Parameters.Add("compartments", NpgsqlDbType.Array | NpgsqlDbType.Text).Value = compartments;
+        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Writes the suspension of the compartment; nothing when it is there.</summary>
+    public Task SuspendAsync(string compartment, CancellationToken cancellationToken)
+        => ExecuteAsync("insert into authz.suspended_compartments (compartment) values (@compartment) on conflict do nothing", compartment, cancellationToken);
+
+    /// <summary>Removes the suspension of the compartment; nothing when there is none.</summary>
+    public Task ResumeAsync(string compartment, CancellationToken cancellationToken)
+        => ExecuteAsync("delete from authz.suspended_compartments where compartment = @compartment", compartment, cancellationToken);
+
+    public async Task<bool> IsSuspendedAsync(string compartment, CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand("select exists (select 1 from authz.suspended_compartments where compartment = @compartment)", connection, transaction());
+        command.Parameters.Add("compartment", NpgsqlDbType.Text).Value = compartment;
+        return (bool)(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false))!;
+    }
+
+    private async Task ExecuteAsync(string sql, string compartment, CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand(sql, connection, transaction());
+        command.Parameters.Add("compartment", NpgsqlDbType.Text).Value = compartment;
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
@@ -279,7 +301,7 @@ internal sealed class ClientGrantRepository(NpgsqlConnection connection, Func<Np
     public async Task<bool> HasAnyAsync(string subject, string space, CancellationToken cancellationToken)
     {
         await using var command = new NpgsqlCommand(
-            "select exists (select 1 from authz.client_grants where subject = @subject and space = @space)",
+            "select exists (select 1 from authz.client_grants where subject = @subject and space = @space) and not exists (select 1 from authz.suspended_compartments where compartment = @space)",
             connection, transaction());
         command.Parameters.Add("subject", NpgsqlDbType.Text).Value = subject;
         command.Parameters.Add("space", NpgsqlDbType.Text).Value = space;

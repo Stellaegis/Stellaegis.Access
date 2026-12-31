@@ -101,6 +101,27 @@ internal sealed class SqlServerAccessStore
         await uow.CommitAsync(cancellationToken).ConfigureAwait(false);
     }
 
+    async Task IMembershipStore.SuspendCompartmentAsync(Compartment compartment, CancellationToken cancellationToken)
+    {
+        Guard.NotNull(compartment);
+        await using var uow = await _units.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await uow.Repo<MembershipRepository>().SuspendAsync(compartment.Value, cancellationToken).ConfigureAwait(false);
+    }
+
+    async Task IMembershipStore.ResumeCompartmentAsync(Compartment compartment, CancellationToken cancellationToken)
+    {
+        Guard.NotNull(compartment);
+        await using var uow = await _units.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await uow.Repo<MembershipRepository>().ResumeAsync(compartment.Value, cancellationToken).ConfigureAwait(false);
+    }
+
+    async Task<bool> IMembershipStore.IsCompartmentSuspendedAsync(Compartment compartment, CancellationToken cancellationToken)
+    {
+        Guard.NotNull(compartment);
+        await using var uow = await _units.OpenAsync(cancellationToken).ConfigureAwait(false);
+        return await uow.Repo<MembershipRepository>().IsSuspendedAsync(compartment.Value, cancellationToken).ConfigureAwait(false);
+    }
+
     async Task IMembershipStore.RemoveCompartmentAsync(Compartment compartment, CancellationToken cancellationToken)
     {
         Guard.NotNull(compartment);

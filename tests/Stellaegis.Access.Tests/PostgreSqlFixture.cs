@@ -122,7 +122,7 @@ public sealed class PostgreSqlFixture : IAccessDatabaseFixture
     {
         await using var connection = await OpenAsync(asApplication: true, cancellationToken);
         await using var command = connection.CreateCommand();
-        command.CommandText = "delete from authz.memberships; delete from authz.user_grants; delete from authz.admin_grants; delete from authz.client_grants";
+        command.CommandText = "delete from authz.memberships; delete from authz.user_grants; delete from authz.admin_grants; delete from authz.client_grants; delete from authz.suspended_compartments";
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 }

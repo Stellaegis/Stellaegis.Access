@@ -130,7 +130,7 @@ public sealed class SqlServerFixture : IAccessDatabaseFixture
     public async Task ClearAsync(CancellationToken cancellationToken)
     {
         await using var connection = await OpenAsync(asApplication: true, cancellationToken);
-        await ExecuteAsync(connection, "delete from authz.memberships; delete from authz.user_grants; delete from authz.admin_grants; delete from authz.client_grants", cancellationToken);
+        await ExecuteAsync(connection, "delete from authz.memberships; delete from authz.user_grants; delete from authz.admin_grants; delete from authz.client_grants; delete from authz.suspended_compartments", cancellationToken);
     }
 
     private async Task DropAsync()

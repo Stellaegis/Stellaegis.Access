@@ -7,21 +7,36 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-Several persons in one write. A change of a registry that touches thousands of persons — a compartment that resumes, a
-role that changes — wrote them one by one, two transactions and two events each.
+A compartment is suspended without losing its rights, and several persons are projected in one write.
 
 ### Added
 
+- **A compartment is suspended, and resumes**: `IAccessProjection.SuspendCompartmentAsync`, `ResumeCompartmentAsync` and
+  `IsCompartmentSuspendedAsync`; `PUT`, `DELETE` and `GET access/compartments/{compartment}/suspension`. No one is admitted in it,
+  person or client, and what is projected in it stays. A registry could only remove the compartment and project everything
+  again: half a minute for 10,000 members, and the rights of its clients, which the registry does not hold, were lost.
+  Suspending publishes `CompartmentRemovedEvent`: a resource server apart changes nothing.
 - **The projection takes several snapshots at once**: `IAccessProjection.ReplaceMembershipsAsync(MembershipSnapshot[])` and
   `ReplaceUserGrantsAsync(UserGrantSnapshot[])`, one transaction each, all or none. Only what changed is written. The
   stores take them too, `IMembershipStore` and `IUserGrantStore`; an implementation of the host's own keeps compiling, and
-  writes them one by one.
+  writes them one by one. A change that touches thousands of persons wrote them one by one, two transactions and two events
+  each.
 - **`PersonsChangedEvent`**, what those two publish: up to 200 persons to an event, instead of an event a person. The cache
   of `Stellaegis.Access.Client` drops what it holds for each. A host that calls them declares the event on its bus, to
   everyone, as it does the four others; a resource server apart updates `Stellaegis.Access.Client` and declares it too
   **before** the registry's host uses them, or it keeps a withdrawn right until its cache expires.
 - **The routes** `PUT access/memberships` and `PUT access/user-grants`, for a registry in another process: 1,000 snapshots at
   most.
+
+### Changed
+
+- **The schema**: the table `suspended_compartments`. Script `0003_authz.sql`, on both engines.
+- `IMembershipStore.IsMemberAsync` and `ListAsync`, `IClientGrantStore.HasAnyAsync`, and `GET access/memberships/{subject}` leave out a
+  suspended compartment. A store of the host's own that does not suspend refuses `SuspendCompartmentAsync`; the rest runs.
+
+### Updating from 7.0.0
+
+Run the installation again, the hosts stopped. Nothing changes in the code of a host that uses neither.
 
 ## [7.0.0] — 2026-12-30
 

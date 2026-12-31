@@ -45,13 +45,15 @@ public sealed record PersonsChangedEvent : IEvent
     public required IReadOnlyList<string> Subjects { get; init; }
 }
 
-/// <summary>Published when a compartment was removed: every membership and right granted in it is gone.</summary>
+/// <summary>
+/// Published when a compartment no longer admits anyone: removed, every membership and right granted in it gone, or suspended.
+/// </summary>
 public sealed record CompartmentRemovedEvent : IEvent
 {
     /// <inheritdoc/>
     public required DateTimeOffset OccurredAt { get; init; }
 
-    /// <summary>The compartment removed.</summary>
+    /// <summary>The compartment removed or suspended.</summary>
     public required Compartment Compartment { get; init; }
 }
 

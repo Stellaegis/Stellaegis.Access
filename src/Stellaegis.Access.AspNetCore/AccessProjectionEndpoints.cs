@@ -53,10 +53,13 @@ public sealed record ProjectedUserGrants(string Subject, string Compartment, Pro
 ///   <item><c>PUT access/admin-grants/{subject}</c> — the rights the person holds in the shared space, in the same form</item>
 ///   <item><c>PUT access/client-grants/{subject}/{space}</c> — the rights the client holds in the space, <c>_shared</c> or a compartment,
 ///   as an array of <c>{ "application": "invoicing", "operation": "items.read" }</c></item>
+///   <item><c>PUT access/compartments/{compartment}/suspension</c>, <c>DELETE</c> of the same — the compartment is suspended, it
+///   resumes: what is projected in it stays</item>
 ///   <item><c>DELETE access/compartments/{compartment}</c> — the compartment is terminated</item>
 ///   <item><c>DELETE access/subjects/persons/{subject}</c>, <c>DELETE access/subjects/clients/{subject}</c> — the subject is gone</item>
 /// </list>
-/// Under <c>grants.read</c>, the <c>GET</c> of the four first routes, in the form their <c>PUT</c> takes. The module has no compartments: the routes
+/// Under <c>grants.read</c>, the <c>GET</c> of the four first routes, in the form their <c>PUT</c> takes — the memberships
+/// without the compartments suspended —, and that of a suspension, 200 with a boolean. The module has no compartments: the routes
 /// read no request context, and the host grants these operations, in the shared space, to the client of its
 /// registry.
 /// </remarks>
@@ -198,6 +201,36 @@ public static class AccessProjectionEndpoints
                     : Invalid("A grant snapshot names a client and a space: a compartment, or _shared."))
             .WithMetadata(AccessOperations.GrantsRead)
             .Produces<ProjectedPermission[]>(StatusCodes.Status200OK);
+
+        group.MapPut("/compartments/{compartment}/suspension", async (string compartment, IAccessProjection projection, CancellationToken ct) =>
+            {
+                if (!Compartment.TryParse(compartment, out var parsed))
+                    return Invalid($"'{compartment}' is not a compartment.");
+                await projection.SuspendCompartmentAsync(parsed, ct);
+                return Results.NoContent();
+            })
+            .WithMetadata(AccessOperations.GrantsWrite)
+            .Produces(StatusCodes.Status204NoContent)
+            .ProducesProblem(StatusCodes.Status400BadRequest);
+
+        group.MapDelete("/compartments/{compartment}/suspension", async (string compartment, IAccessProjection projection, CancellationToken ct) =>
+            {
+                if (!Compartment.TryParse(compartment, out var parsed))
+                    return Invalid($"'{compartment}' is not a compartment.");
+                await projection.ResumeCompartmentAsync(parsed, ct);
+                return Results.NoContent();
+            })
+            .WithMetadata(AccessOperations.GrantsWrite)
+            .Produces(StatusCodes.Status204NoContent)
+            .ProducesProblem(StatusCodes.Status400BadRequest);
+
+        group.MapGet("/compartments/{compartment}/suspension", async (string compartment, IAccessProjection projection, CancellationToken ct) =>
+                Compartment.TryParse(compartment, out var parsed)
+                    ? Results.Ok(await projection.IsCompartmentSuspendedAsync(parsed, ct))
+                    : Invalid($"'{compartment}' is not a compartment."))
+            .WithMetadata(AccessOperations.GrantsRead)
+            .Produces<bool>(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status400BadRequest);
 
         group.MapDelete("/compartments/{compartment}", async (string compartment, IAccessProjection projection, CancellationToken ct) =>
             {

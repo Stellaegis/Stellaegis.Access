@@ -136,7 +136,7 @@ the issuer, checked when the token carrying `act` is issued. Access only interse
 
 ## Three domains, three tables, one decision
 
-Rights are kept where they are granted, in the `authz` schema — four tables, each keyed on its columns, no
+Rights are kept where they are granted, in the `authz` schema — five tables, each keyed on its columns, no
 surrogate key, no row-level security (the module has no compartment: the space is a column of the key):
 
 | Domain | Table | Key |
@@ -144,6 +144,7 @@ surrogate key, no row-level security (the module has no compartment: the space i
 | persons in a compartment | `memberships`, `user_grants` | `(subject, compartment)`, `(subject, compartment, application, operation)`, with `requires_second_factor` |
 | operators of the platform | `admin_grants` | `(subject, application, operation)`, the shared space implicit, with `requires_second_factor` |
 | clients | `client_grants` | `(subject, space, application, operation)`, the space a compartment or `_shared` |
+| compartments suspended | `suspended_compartments` | `(compartment)`: no one is admitted in it, person or client, and what is projected in it stays |
 
 The SQL Server schema has the same tables, names and rules; its identifiers carry a binary collation, so that it
 compares them exactly whatever the collation of the database, and every table is clustered on its key.
@@ -213,15 +214,17 @@ Snapshots, never deltas. `IAccessProjection` is what a registry calls, in proces
 | `ReplaceMembershipsAsync(snapshots)`, `ReplaceUserGrantsAsync(snapshots)` | the same of several persons at once, a few hundred at a time: a `MembershipSnapshot(Subject, Compartments)`, a `UserGrantSnapshot(Subject, Compartment, Grants)` each |
 | `ReplaceAdminGrantsAsync(subject, grants)` | the rights the person holds in the shared space |
 | `ReplaceClientGrantsAsync(clientId, space, permissions)` | the permissions the client holds in the space |
+| `SuspendCompartmentAsync(compartment)`, `ResumeCompartmentAsync(compartment)` | the compartment admits no one, person or client, until it resumes; its memberships and rights stay, and what is projected meanwhile is kept too. `IsCompartmentSuspendedAsync` says whether it is |
 | `RemoveCompartmentAsync(compartment)` | the compartment is terminated: every membership and right in it is gone |
 | `RemoveSubjectAsync(subject)` | the subject is gone: every membership and right of it, everywhere |
 
 Each replacement is one transaction, and each publishes an event through the `IEventPublisher` of Primitives —
 `GrantsChangedEvent`, `MembershipsChangedEvent`, `CompartmentRemovedEvent`, `SubjectRemovedEvent` — so that the
 caches of resource servers apart drop what changed. Several snapshots at once are one transaction, all or none, and publish
-`PersonsChangedEvent`, up to 200 persons each: a compartment of 10,000 members resumed would otherwise put thousands of
+`PersonsChangedEvent`, up to 200 persons each: a role that thousands of persons hold would otherwise put thousands of
 events in the queue of a bus, which drops the oldest when it is full. The module subscribes to nothing: the host connects
-its bus, and declares the five events on it, to everyone.
+its bus, and declares the five events on it, to everyone. A compartment suspended publishes `CompartmentRemovedEvent`, since a
+cache drops the same; one that resumes publishes nothing, since a refusal is never cached.
 A `Permission` is well formed by construction, and the tables check the two grammars again; a permission given twice in a
 snapshot requires a second factor when either says so. `AccessGrant.Of(application, operation)` takes the requirement the
 module declares on its `Operation`.
@@ -261,7 +264,8 @@ depends on the question; a host whose private network is the boundary maps them 
 Under `MapAccessProjectionEndpoints`, what a registry in another process writes through, `grants.write` for the
 writes, `grants.read` for the reads: `PUT`/`GET access/memberships/{subject}`, `access/user-grants/{subject}/{compartment}`,
 `access/admin-grants/{subject}`, `access/client-grants/{subject}/{space}`; `DELETE access/compartments/{compartment}`,
-`access/subjects/persons/{subject}`, `access/subjects/clients/{subject}`. `PUT access/memberships` takes several persons at once,
+`access/subjects/persons/{subject}`, `access/subjects/clients/{subject}`; `PUT`, `DELETE` and `GET
+access/compartments/{compartment}/suspension`. `PUT access/memberships` takes several persons at once,
 `[{ "subject": …, "compartments": […] }]`, and `PUT access/user-grants`, `[{ "subject": …, "compartment": …, "grants": […] }]`:
 1,000 at most. The rights of a person travel as
 `[{ "application": "inventory", "operation": "items.read", "requiresSecondFactor": false }]`, those of a client as

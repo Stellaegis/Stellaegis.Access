@@ -23,7 +23,7 @@ internal sealed class MembershipRepository(SqlConnection connection, Func<SqlTra
     public async Task<bool> ExistsAsync(string subject, string compartment, CancellationToken cancellationToken)
     {
         await using var command = new SqlCommand(
-            "select case when exists (select 1 from authz.memberships where subject = @subject and compartment = @compartment) then cast(1 as bit) else cast(0 as bit) end",
+            "select case when exists (select 1 from authz.memberships where subject = @subject and compartment = @compartment) and not exists (select 1 from authz.suspended_compartments where compartment = @compartment) then cast(1 as bit) else cast(0 as bit) end",
             connection, transaction());
         command.Parameters.Add("@subject", SqlDbType.NVarChar, Sizes.Text).Value = subject;
         command.Parameters.Add("@compartment", SqlDbType.NVarChar, Sizes.Text).Value = compartment;
@@ -33,7 +33,7 @@ internal sealed class MembershipRepository(SqlConnection connection, Func<SqlTra
     public async Task<IReadOnlyList<string>> ListAsync(string subject, CancellationToken cancellationToken)
     {
         await using var command = new SqlCommand(
-            "select compartment from authz.memberships where subject = @subject order by compartment",
+            "select compartment from authz.memberships as m where subject = @subject and not exists (select 1 from authz.suspended_compartments as s where s.compartment = m.compartment) order by compartment",
             connection, transaction());
         command.Parameters.Add("@subject", SqlDbType.NVarChar, Sizes.Text).Value = subject;
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
@@ -55,6 +55,28 @@ internal sealed class MembershipRepository(SqlConnection connection, Func<SqlTra
             compartment.Value = value;
             await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         }
+    }
+
+    /// <summary>Writes the suspension of the compartment; nothing when it is there.</summary>
+    public Task SuspendAsync(string compartment, CancellationToken cancellationToken)
+        => ExecuteAsync("insert into authz.suspended_compartments (compartment) select @compartment where not exists (select 1 from authz.suspended_compartments with (updlock, holdlock) where compartment = @compartment)", compartment, cancellationToken);
+
+    /// <summary>Removes the suspension of the compartment; nothing when there is none.</summary>
+    public Task ResumeAsync(string compartment, CancellationToken cancellationToken)
+        => ExecuteAsync("delete from authz.suspended_compartments where compartment = @compartment", compartment, cancellationToken);
+
+    public async Task<bool> IsSuspendedAsync(string compartment, CancellationToken cancellationToken)
+    {
+        await using var command = new SqlCommand("select case when exists (select 1 from authz.suspended_compartments where compartment = @compartment) then cast(1 as bit) else cast(0 as bit) end", connection, transaction());
+        command.Parameters.Add("@compartment", SqlDbType.NVarChar, Sizes.Text).Value = compartment;
+        return (bool)(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false))!;
+    }
+
+    private async Task ExecuteAsync(string sql, string compartment, CancellationToken cancellationToken)
+    {
+        await using var command = new SqlCommand(sql, connection, transaction());
+        command.Parameters.Add("@compartment", SqlDbType.NVarChar, Sizes.Text).Value = compartment;
+        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Replaces the memberships of several persons: what changed only is written, so that a snapshot already there writes nothing.</summary>
@@ -276,7 +298,7 @@ internal sealed class ClientGrantRepository(SqlConnection connection, Func<SqlTr
     public async Task<bool> HasAnyAsync(string subject, string space, CancellationToken cancellationToken)
     {
         await using var command = new SqlCommand(
-            "select case when exists (select 1 from authz.client_grants where subject = @subject and space = @space) then cast(1 as bit) else cast(0 as bit) end",
+            "select case when exists (select 1 from authz.client_grants where subject = @subject and space = @space) and not exists (select 1 from authz.suspended_compartments where compartment = @space) then cast(1 as bit) else cast(0 as bit) end",
             connection, transaction());
         command.Parameters.Add("@subject", SqlDbType.NVarChar, Sizes.Text).Value = subject;
         command.Parameters.Add("@space", SqlDbType.NVarChar, Sizes.Text).Value = space;

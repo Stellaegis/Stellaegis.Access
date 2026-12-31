@@ -18,13 +18,17 @@ public sealed class InMemoryAccessData
     /// <summary>The client grants: (client, space) → permissions.</summary>
     internal ConcurrentDictionary<(string Client, Space Space), HashSet<Permission>> ClientGrants { get; } = new();
 
-    /// <summary>Removes every right and membership.</summary>
+    /// <summary>The compartments suspended; the value says nothing.</summary>
+    internal ConcurrentDictionary<Compartment, bool> Suspended { get; } = new();
+
+    /// <summary>Removes every right, membership and suspension.</summary>
     public void Clear()
     {
         Memberships.Clear();
         UserGrants.Clear();
         AdminGrants.Clear();
         ClientGrants.Clear();
+        Suspended.Clear();
     }
 
     internal static HashSet<Permission> Set(IReadOnlyCollection<Permission> values) => [.. values];
@@ -36,10 +40,10 @@ public sealed class InMemoryAccessData
 internal sealed class InMemoryMembershipStore(InMemoryAccessData data) : IMembershipStore
 {
     public Task<bool> IsMemberAsync(string subject, Compartment compartment, CancellationToken cancellationToken = default)
-        => Task.FromResult(data.Memberships.TryGetValue(subject, out var set) && Contains(set, compartment));
+        => Task.FromResult(!data.Suspended.ContainsKey(compartment) && data.Memberships.TryGetValue(subject, out var set) && Contains(set, compartment));
 
     public Task<IReadOnlyList<Compartment>> ListAsync(string subject, CancellationToken cancellationToken = default)
-        => Task.FromResult<IReadOnlyList<Compartment>>(data.Memberships.TryGetValue(subject, out var set) ? Snapshot(set) : []);
+        => Task.FromResult<IReadOnlyList<Compartment>>(data.Memberships.TryGetValue(subject, out var set) ? Snapshot(set).Where(compartment => !data.Suspended.ContainsKey(compartment)).ToList() : []);
 
     public Task ReplaceAsync(string subject, IReadOnlyCollection<Compartment> compartments, CancellationToken cancellationToken = default)
     {
@@ -67,6 +71,21 @@ internal sealed class InMemoryMembershipStore(InMemoryAccessData data) : IMember
         data.Memberships.TryRemove(subject, out _);
         return Task.CompletedTask;
     }
+
+    public Task SuspendCompartmentAsync(Compartment compartment, CancellationToken cancellationToken = default)
+    {
+        data.Suspended[compartment] = true;
+        return Task.CompletedTask;
+    }
+
+    public Task ResumeCompartmentAsync(Compartment compartment, CancellationToken cancellationToken = default)
+    {
+        data.Suspended.TryRemove(compartment, out _);
+        return Task.CompletedTask;
+    }
+
+    public Task<bool> IsCompartmentSuspendedAsync(Compartment compartment, CancellationToken cancellationToken = default)
+        => Task.FromResult(data.Suspended.ContainsKey(compartment));
 
     private static bool Contains(HashSet<Compartment> set, Compartment compartment)
     {
@@ -146,7 +165,8 @@ internal sealed class InMemoryClientGrantStore(InMemoryAccessData data) : IClien
         => Task.FromResult(data.ClientGrants.TryGetValue((clientId, space), out var set) && Sets.Contains(set, permission));
 
     public Task<bool> HasAnyAsync(string clientId, Space space, CancellationToken cancellationToken = default)
-        => Task.FromResult(data.ClientGrants.TryGetValue((clientId, space), out var set) && Sets.Any(set));
+        => Task.FromResult(!(space.Compartment is { } compartment && data.Suspended.ContainsKey(compartment))
+            && data.ClientGrants.TryGetValue((clientId, space), out var set) && Sets.Any(set));
 
     public Task<IReadOnlyList<Permission>> ListAsync(string clientId, Space space, CancellationToken cancellationToken = default)
         => Task.FromResult<IReadOnlyList<Permission>>(data.ClientGrants.TryGetValue((clientId, space), out var set) ? Sets.Snapshot(set) : []);

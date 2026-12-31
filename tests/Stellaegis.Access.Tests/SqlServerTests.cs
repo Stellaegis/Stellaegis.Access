@@ -102,7 +102,7 @@ public sealed class SqlServerStoreTests(SqlServerFixture database) : AccessStore
     public void The_declaration_runs_on_SqlServer_with_its_own_script()
     {
         Assert.Equal(DatabaseEngine.SqlServer, AccessDatabase.Value.Engine);
-        Assert.Equal(["0001_authz.sql", "0002_authz.sql"], AccessDatabase.Value.Scripts.Select(script => script.FileName));
+        Assert.Equal(["0001_authz.sql", "0002_authz.sql", "0003_authz.sql"], AccessDatabase.Value.Scripts.Select(script => script.FileName));
         Assert.Contains("collate Latin1_General_100_BIN2", AccessDatabase.Value.Scripts[0].Sql);
     }
 }

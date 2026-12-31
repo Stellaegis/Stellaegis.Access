@@ -128,6 +128,35 @@ public sealed class ProjectionTests
     }
 
     [Fact]
+    public async Task A_suspended_compartment_admits_no_one_until_it_resumes()
+    {
+        using var host = new TestHost();
+        var memberships = host.Services.GetRequiredService<IMembershipStore>();
+        async Task<(bool Jane, bool Desktop)> Decided() => (
+            (await host.Decision.DecideAsync(JaneActor, Acme, ItemsRead.Here(), secondFactor: false, Ct)).IsSuccess,
+            (await host.Decision.DecideAsync(AccessSubject.Client(Desktop), null, Acme, ItemsRead.Here(), secondFactor: false, Ct)).IsSuccess);
+        await host.Projection.ReplaceMembershipsAsync(Jane, [Acme, Globex], Ct);
+        await host.Projection.ReplaceUserGrantsAsync(Jane, Acme, [new(ItemsRead.Here())], Ct);
+        await host.Projection.ReplaceClientGrantsAsync(Desktop, Acme, [ItemsRead.Here()], Ct);
+        host.Events.Events.Clear();
+
+        await host.Projection.SuspendCompartmentAsync(Acme, Ct);
+        Assert.True(await host.Projection.IsCompartmentSuspendedAsync(Acme, Ct));
+        Assert.Equal((false, false), await Decided());
+        Assert.Equal([Globex], await memberships.ListAsync(Jane, Ct));
+        Assert.Equal(Acme, Assert.IsType<CompartmentRemovedEvent>(Assert.Single(host.Events.Events)).Compartment);
+
+        await host.Projection.ResumeCompartmentAsync(Acme, Ct);
+        Assert.Equal((true, true), await Decided());
+        Assert.Equal([Acme, Globex], await memberships.ListAsync(Jane, Ct));
+
+        await host.Projection.SuspendCompartmentAsync(Acme, Ct);
+        await host.Projection.RemoveCompartmentAsync(Acme, Ct);
+        Assert.False(await host.Projection.IsCompartmentSuspendedAsync(Acme, Ct));
+        Assert.Equal((false, false), await Decided());
+    }
+
+    [Fact]
     public async Task A_right_is_kept_in_the_application_it_names()
     {
         using var host = new TestHost();

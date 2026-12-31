@@ -5,14 +5,15 @@ namespace Stellaegis.Access;
 /// <summary>
 /// Where the memberships of persons are kept: which compartments a person is admitted in. One row per
 /// <c>(subject, compartment)</c>, replaced by snapshot: the registry says which compartments a person belongs to,
-/// never which one to add. Each method is one atomic write.
+/// never which one to add. A suspended compartment admits no one, person or client, and keeps what was projected in it.
+/// Each method is one atomic write.
 /// </summary>
 public interface IMembershipStore
 {
-    /// <summary>Whether the person is admitted in the compartment.</summary>
+    /// <summary>Whether the person is admitted in the compartment: a member of it, and it is not suspended.</summary>
     Task<bool> IsMemberAsync(string subject, Compartment compartment, CancellationToken cancellationToken = default);
 
-    /// <summary>The compartments the person is admitted in.</summary>
+    /// <summary>The compartments the person is admitted in, but those suspended.</summary>
     Task<IReadOnlyList<Compartment>> ListAsync(string subject, CancellationToken cancellationToken = default);
 
     /// <summary>Replaces the memberships of the person by <paramref name="compartments"/>; empty removes them all.</summary>
@@ -27,6 +28,19 @@ public interface IMembershipStore
         foreach (var snapshot in Guard.NotNull(snapshots))
             await ReplaceAsync(snapshot.Subject, snapshot.Compartments, cancellationToken).ConfigureAwait(false);
     }
+
+    /// <summary>
+    /// Suspends the compartment: it admits no one until it resumes, and everything projected in it stays. Nothing when it is
+    /// suspended. A store that does not implement it refuses.
+    /// </summary>
+    Task SuspendCompartmentAsync(Compartment compartment, CancellationToken cancellationToken = default)
+        => throw new NotSupportedException($"{GetType().Name} does not suspend a compartment.");
+
+    /// <summary>Lifts the suspension of the compartment; nothing when it is not suspended.</summary>
+    Task ResumeCompartmentAsync(Compartment compartment, CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+    /// <summary>Whether the compartment is suspended.</summary>
+    Task<bool> IsCompartmentSuspendedAsync(Compartment compartment, CancellationToken cancellationToken = default) => Task.FromResult(false);
 
     /// <summary>Removes every membership of the compartment, once it is terminated.</summary>
     Task RemoveCompartmentAsync(Compartment compartment, CancellationToken cancellationToken = default);
@@ -101,7 +115,7 @@ public interface IClientGrantStore
     /// <summary>Whether the client holds the permission in the space.</summary>
     Task<bool> HoldsAsync(string clientId, Space space, Permission permission, CancellationToken cancellationToken = default);
 
-    /// <summary>Whether the client holds any operation in the space — is admitted in it.</summary>
+    /// <summary>Whether the client holds any operation in the space, and the space is not a suspended compartment — is admitted in it.</summary>
     Task<bool> HasAnyAsync(string clientId, Space space, CancellationToken cancellationToken = default);
 
     /// <summary>The permissions the client holds in the space, in their order.</summary>

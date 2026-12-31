@@ -55,7 +55,24 @@ public interface IAccessProjection
     /// </summary>
     Task ReplaceClientGrantsAsync(string clientId, Space space, IReadOnlyCollection<Permission> permissions, CancellationToken cancellationToken = default);
 
-    /// <summary>Removes every membership and every right granted in the compartment, once it is terminated.</summary>
+    /// <summary>
+    /// Suspends the compartment: no one is admitted in it, person or client, until it resumes. What was projected in it stays, and
+    /// what is projected meanwhile is written: both count again once it resumes. An implementation of the host's own that does not
+    /// suspend refuses.
+    /// </summary>
+    Task SuspendCompartmentAsync(Compartment compartment, CancellationToken cancellationToken = default)
+        => throw new NotSupportedException($"{GetType().Name} does not suspend a compartment.");
+
+    /// <summary>Lifts the suspension of the compartment: what is projected in it counts again. Nothing when it is not suspended.</summary>
+    Task ResumeCompartmentAsync(Compartment compartment, CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+    /// <summary>
+    /// Whether the compartment is suspended here: a registry that suspended one by removing it finds none, and projects its
+    /// members again.
+    /// </summary>
+    Task<bool> IsCompartmentSuspendedAsync(Compartment compartment, CancellationToken cancellationToken = default) => Task.FromResult(false);
+
+    /// <summary>Removes every membership and every right granted in the compartment, and its suspension, once it is terminated.</summary>
     Task RemoveCompartmentAsync(Compartment compartment, CancellationToken cancellationToken = default);
 
     /// <summary>Removes every membership and every right of the subject, in every space, once it is gone.</summary>
@@ -152,12 +169,28 @@ internal sealed class AccessProjection(
         await publisher.PublishAsync(new GrantsChangedEvent { OccurredAt = time.GetUtcNow(), Subject = AccessSubject.Client(clientId), Compartment = space.Compartment }, cancellationToken).ConfigureAwait(false);
     }
 
+    public async Task SuspendCompartmentAsync(Compartment compartment, CancellationToken cancellationToken = default)
+    {
+        Guard.NotNull(compartment);
+        await memberships.SuspendCompartmentAsync(compartment, cancellationToken).ConfigureAwait(false);
+        // The caches drop the same as for a compartment removed. A compartment that resumes needs no event: a refusal is never cached.
+        await publisher.PublishAsync(new CompartmentRemovedEvent { OccurredAt = time.GetUtcNow(), Compartment = compartment }, cancellationToken).ConfigureAwait(false);
+    }
+
+    public Task ResumeCompartmentAsync(Compartment compartment, CancellationToken cancellationToken = default)
+        => memberships.ResumeCompartmentAsync(Guard.NotNull(compartment), cancellationToken);
+
+    public Task<bool> IsCompartmentSuspendedAsync(Compartment compartment, CancellationToken cancellationToken = default)
+        => memberships.IsCompartmentSuspendedAsync(Guard.NotNull(compartment), cancellationToken);
+
     public async Task RemoveCompartmentAsync(Compartment compartment, CancellationToken cancellationToken = default)
     {
         Guard.NotNull(compartment);
         await memberships.RemoveCompartmentAsync(compartment, cancellationToken).ConfigureAwait(false);
         await userGrants.RemoveCompartmentAsync(compartment, cancellationToken).ConfigureAwait(false);
         await clientGrants.RemoveCompartmentAsync(compartment, cancellationToken).ConfigureAwait(false);
+        // Last: interrupted before, a suspended compartment stays closed.
+        await memberships.ResumeCompartmentAsync(compartment, cancellationToken).ConfigureAwait(false);
         await publisher.PublishAsync(new CompartmentRemovedEvent { OccurredAt = time.GetUtcNow(), Compartment = compartment }, cancellationToken).ConfigureAwait(false);
     }
 

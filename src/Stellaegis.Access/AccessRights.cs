@@ -76,11 +76,15 @@ internal sealed class AccessRightsReader(
             Identities(held.Where(grant => !secondFactor && grant.RequiresSecondFactor)));
     }
 
-    // In the shared space, and for a client, holding anything is being admitted: the list says both.
+    // In the shared space, holding anything is being admitted: the list says both. A compartment may be suspended.
     private async Task<IReadOnlyList<AccessGrant>> HeldAsync(AccessSubject subject, Space space, CancellationToken cancellationToken)
     {
         if (subject.Kind == SubjectKind.Client)
+        {
+            if (space.Compartment is not null && !await clientGrants.HasAnyAsync(subject.Id, space, cancellationToken).ConfigureAwait(false))
+                return [];
             return (await clientGrants.ListAsync(subject.Id, space, cancellationToken).ConfigureAwait(false)).Select(permission => new AccessGrant(permission)).ToList();
+        }
         if (space.Compartment is not { } compartment)
             return await adminGrants.ListAsync(subject.Id, cancellationToken).ConfigureAwait(false);
         return await memberships.IsMemberAsync(subject.Id, compartment, cancellationToken).ConfigureAwait(false)

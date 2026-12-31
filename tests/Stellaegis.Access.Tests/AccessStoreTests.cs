@@ -27,7 +27,7 @@ public interface IAccessDatabaseFixture : IAsyncLifetime
     /// <summary>Opens a connection to the test database, under the application's role or the installer's.</summary>
     Task<DbConnection> OpenAsync(bool asApplication, CancellationToken cancellationToken);
 
-    /// <summary>Empties the four tables, under the application's role, so that each test starts from nothing.</summary>
+    /// <summary>Empties the tables, under the application's role, so that each test starts from nothing.</summary>
     Task ClearAsync(CancellationToken cancellationToken);
 }
 
@@ -46,7 +46,7 @@ public enum Refusal
 
 /// <summary>
 /// The decision and the projection against a real engine, under the application's role: the steps replayed on the
-/// four tables, the snapshots, the removals, and what the schema itself guarantees. Every engine runs the same
+/// tables, the snapshots, the removals, and what the schema itself guarantees. Every engine runs the same
 /// scenarios; a derived class says how its engine refuses, and checks its own grammars.
 /// </summary>
 public abstract class AccessStoreTests(IAccessDatabaseFixture database) : IAsyncLifetime
@@ -144,6 +144,61 @@ public abstract class AccessStoreTests(IAccessDatabaseFixture database) : IAsync
         Assert.Equal([new AccessGrant(ItemsRead.Here(), RequiresSecondFactor: true)], await grants.ListAsync(persons[1], Acme, Ct));
         Assert.Equal([Acme], await memberships.ListAsync(Jane, Ct));
         Assert.True((await Decision.DecideAsync(JaneActor, Acme, ItemsRead.Here(), secondFactor: false, Ct)).IsSuccess);
+    }
+
+    [Fact]
+    public async Task A_suspended_compartment_admits_no_one_and_keeps_what_is_projected_in_it()
+    {
+        var memberships = Services.GetRequiredService<IMembershipStore>();
+        var clients = Services.GetRequiredService<IClientGrantStore>();
+        var rights = Services.GetRequiredService<IAccessRights>();
+        async Task<bool> Decides(AccessSubject subject, Compartment compartment, AccessSubject? via = null)
+            => (await Decision.DecideAsync(subject, via, compartment, ItemsRead.Here(), secondFactor: false, Ct)).IsSuccess;
+        async Task<int> Reads(AccessSubject subject) => (await rights.ReadAsync(subject, null, Acme, Warehouse, secondFactor: false, Ct)).Allowed.Count;
+        var (jane, john, desktop) = (AccessSubject.Person(Jane), AccessSubject.Person("john"), AccessSubject.Client(Desktop));
+        await Projection.ReplaceMembershipsAsync([new(Jane, [Acme, Globex]), new("john", [Acme])], Ct);
+        await Projection.ReplaceUserGrantsAsync([new(Jane, Acme, [new(ItemsRead.Here())]), new(Jane, Globex, [new(ItemsRead.Here())]), new("john", Acme, [new(ItemsRead.Here())])], Ct);
+        await Projection.ReplaceClientGrantsAsync(Desktop, Acme, [ItemsRead.Here()], Ct);
+        await Projection.ReplaceClientGrantsAsync(Desktop, Space.Shared, [ItemsRead.Here()], Ct);
+        Events.Events.Clear();
+
+        // Twice, as once: no one there any more, person, client or both; elsewhere nothing changes.
+        await Projection.SuspendCompartmentAsync(Acme, Ct);
+        await Projection.SuspendCompartmentAsync(Acme, Ct);
+        Assert.True(await Projection.IsCompartmentSuspendedAsync(Acme, Ct));
+        Assert.False(await Projection.IsCompartmentSuspendedAsync(Globex, Ct));
+        AssertRefused(await Decision.DecideAsync(JaneActor, Acme, ItemsRead.Here(), secondFactor: false, Ct), AccessErrors.NotMemberCode);
+        Assert.False(await Decides(desktop, Acme));
+        Assert.False(await Decides(jane, Acme, desktop));
+        Assert.Equal((0, 0), (await Reads(jane), await Reads(desktop)));
+        Assert.True(await Decides(jane, Globex));
+        Assert.True((await Decision.DecideAsync(desktop, null, Space.Shared, ItemsRead.Here(), secondFactor: false, Ct)).IsSuccess);
+        Assert.Equal([Globex], await memberships.ListAsync(Jane, Ct));
+        Assert.All(Events.Events, e => Assert.Equal(Acme, Assert.IsType<CompartmentRemovedEvent>(e).Compartment));
+
+        // What is projected meanwhile opens nothing, and counts once the compartment resumes.
+        await Projection.ReplaceMembershipsAsync("john", [], Ct);
+        await Projection.ReplaceMembershipsAsync("mary", [Acme], Ct);
+        await Projection.ReplaceUserGrantsAsync("mary", Acme, [new(ItemsRead.Here())], Ct);
+        Assert.False(await Decides(AccessSubject.Person("mary"), Acme));
+
+        await Projection.ResumeCompartmentAsync(Acme, Ct);
+        await Projection.ResumeCompartmentAsync(Acme, Ct);
+        Assert.False(await Projection.IsCompartmentSuspendedAsync(Acme, Ct));
+        Assert.True(await Decides(jane, Acme));
+        Assert.True(await Decides(desktop, Acme));
+        Assert.True(await Decides(jane, Acme, desktop));
+        Assert.True(await Decides(AccessSubject.Person("mary"), Acme));
+        Assert.False(await Decides(john, Acme));
+        Assert.Equal((1, 1), (await Reads(jane), await Reads(desktop)));
+        Assert.Equal([Acme, Globex], await memberships.ListAsync(Jane, Ct));
+
+        // Terminated while suspended: nothing left, the suspension neither.
+        await Projection.SuspendCompartmentAsync(Acme, Ct);
+        await Projection.RemoveCompartmentAsync(Acme, Ct);
+        Assert.False(await Projection.IsCompartmentSuspendedAsync(Acme, Ct));
+        Assert.False(await Decides(jane, Acme));
+        Assert.False(await clients.HasAnyAsync(Desktop, Acme, Ct));
     }
 
     [Fact]

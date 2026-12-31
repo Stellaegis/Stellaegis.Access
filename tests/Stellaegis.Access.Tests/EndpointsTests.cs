@@ -170,6 +170,29 @@ public sealed class EndpointsTests
     }
 
     [Fact]
+    public async Task A_compartment_is_suspended_and_resumed_over_HTTP()
+    {
+        await using var app = await StartAsync();
+        var registry = app.AsClient(Registry);
+        const string suspension = "/api/access/compartments/acme/suspension";
+        await registry.PutAsJsonAsync($"/api/access/memberships/{Jane}", new[] { "acme" }, Ct);
+
+        Assert.False(await registry.GetFromJsonAsync<bool>(suspension, Ct));
+        Assert.Equal(HttpStatusCode.NoContent, (await registry.PutAsync(suspension, null, Ct)).StatusCode);
+        Assert.True(await registry.GetFromJsonAsync<bool>(suspension, Ct));
+        Assert.Empty((await registry.GetFromJsonAsync<string[]>($"/api/access/memberships/{Jane}", Ct))!);
+        Assert.Equal(HttpStatusCode.NoContent, (await registry.DeleteAsync(suspension, Ct)).StatusCode);
+        Assert.Equal(["acme"], (await registry.GetFromJsonAsync<string[]>($"/api/access/memberships/{Jane}", Ct))!);
+
+        Assert.Equal(HttpStatusCode.BadRequest, (await registry.PutAsync("/api/access/compartments/Acme/suspension", null, Ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await registry.DeleteAsync("/api/access/compartments/Acme/suspension", Ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await registry.GetAsync("/api/access/compartments/Acme/suspension", Ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await app.AsClient(Inventory).PutAsync(suspension, null, Ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await app.AsClient(Inventory).DeleteAsync(suspension, Ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await app.AsClient(Inventory).GetAsync(suspension, Ct)).StatusCode);
+    }
+
+    [Fact]
     public async Task A_projection_over_HTTP_publishes_the_event_of_the_module()
     {
         var events = new CapturingEventPublisher();

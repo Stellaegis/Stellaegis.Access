@@ -95,7 +95,8 @@ public sealed class AccessDecisionCache : IDisposable
 
     /// <summary>
     /// Drops what an event of Access announces as changed: the subject of a <see cref="GrantsChangedEvent"/>, of a
-    /// <see cref="MembershipsChangedEvent"/>, of a <see cref="SubjectRemovedEvent"/>; the compartment of a
+    /// <see cref="MembershipsChangedEvent"/>, of a <see cref="SubjectRemovedEvent"/>; each subject of a
+    /// <see cref="PersonsChangedEvent"/>; the compartment of a
     /// <see cref="CompartmentRemovedEvent"/>. Any other event is ignored. The host calls it from its subscriptions.
     /// </summary>
     public void Invalidate(IEvent @event)
@@ -107,6 +108,10 @@ public sealed class AccessDecisionCache : IDisposable
                 break;
             case MembershipsChangedEvent memberships:
                 _segments.Invalidate(SubjectSegment(memberships.Subject));
+                break;
+            case PersonsChangedEvent persons:
+                foreach (var person in persons.Subjects)
+                    _segments.Invalidate(SubjectSegment(person));
                 break;
             case CompartmentRemovedEvent compartment:
                 Invalidate(Space.Of(compartment.Compartment));

@@ -131,6 +131,45 @@ public sealed class EndpointsTests
     }
 
     [Fact]
+    public async Task Several_persons_are_projected_in_one_call()
+    {
+        await using var app = await StartAsync();
+        var registry = app.AsClient(Registry);
+        var read = new ProjectedGrant(Warehouse, ItemsRead.Identity);
+
+        Assert.Equal(HttpStatusCode.NoContent, (await registry.PutAsJsonAsync("/api/access/memberships", new[] { new ProjectedMemberships(Jane, ["acme"]), new ProjectedMemberships("john", ["acme", "globex"]) }, Ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await registry.PutAsJsonAsync("/api/access/user-grants", new[] { new ProjectedUserGrants(Jane, "acme", [read]), new ProjectedUserGrants("john", "globex", [read]) }, Ct)).StatusCode);
+        Assert.Equal(["acme", "globex"], (await registry.GetFromJsonAsync<string[]>("/api/access/memberships/john", Ct))!);
+        Assert.Equal([read], (await registry.GetFromJsonAsync<ProjectedGrant[]>($"/api/access/user-grants/{Jane}/acme", Ct))!);
+        Assert.Empty((await registry.GetFromJsonAsync<ProjectedGrant[]>("/api/access/user-grants/john/acme", Ct))!);
+
+        // One faulty snapshot, a person twice, too many: nothing is written. And the write is the registry's.
+        object[] refused =
+        [
+            new[] { new ProjectedMemberships(Jane, []), new ProjectedMemberships("john", ["Acme"]) },
+            new[] { new ProjectedMemberships(Jane, []), new ProjectedMemberships(Jane, ["acme"]) },
+            new[] { new ProjectedMemberships(Jane, []), new ProjectedMemberships(" ", ["acme"]) },
+            new[] { new { subject = Jane } },
+            Enumerable.Range(0, AccessProjectionEndpoints.MaxSnapshots + 1).Select(number => new ProjectedMemberships($"person{number}", [])).ToArray(),
+        ];
+        foreach (var body in refused)
+            Assert.Equal(HttpStatusCode.BadRequest, (await registry.PutAsJsonAsync("/api/access/memberships", body, Ct)).StatusCode);
+        object[] refusedGrants =
+        [
+            new[] { new ProjectedUserGrants(Jane, "acme", []), new ProjectedUserGrants("john", "acme", [new ProjectedGrant(Warehouse, "items read")]) },
+            new[] { new ProjectedUserGrants(Jane, "acme", []), new ProjectedUserGrants(Jane, "acme", [read]) },
+            new[] { new { subject = Jane, compartment = "acme" } },
+            Enumerable.Range(0, AccessProjectionEndpoints.MaxSnapshots + 1).Select(number => new ProjectedUserGrants($"person{number}", "acme", [])).ToArray(),
+        ];
+        foreach (var body in refusedGrants)
+            Assert.Equal(HttpStatusCode.BadRequest, (await registry.PutAsJsonAsync("/api/access/user-grants", body, Ct)).StatusCode);
+        Assert.Equal(["acme"], (await registry.GetFromJsonAsync<string[]>($"/api/access/memberships/{Jane}", Ct))!);
+        Assert.Equal([read], (await registry.GetFromJsonAsync<ProjectedGrant[]>($"/api/access/user-grants/{Jane}/acme", Ct))!);
+        Assert.Equal(HttpStatusCode.Forbidden, (await app.AsClient(Inventory).PutAsJsonAsync("/api/access/memberships", new[] { new ProjectedMemberships(Jane, []) }, Ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await app.AsClient(Inventory).PutAsJsonAsync("/api/access/user-grants", new[] { new ProjectedUserGrants(Jane, "acme", []) }, Ct)).StatusCode);
+    }
+
+    [Fact]
     public async Task A_projection_over_HTTP_publishes_the_event_of_the_module()
     {
         var events = new CapturingEventPublisher();

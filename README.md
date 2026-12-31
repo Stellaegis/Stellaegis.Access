@@ -210,6 +210,7 @@ Snapshots, never deltas. `IAccessProjection` is what a registry calls, in proces
 | --- | --- |
 | `ReplaceMembershipsAsync(subject, compartments)` | the compartments the person is admitted in; empty removes them all |
 | `ReplaceUserGrantsAsync(subject, compartment, grants)` | the rights the person holds in the compartment, each an `AccessGrant(Permission, RequiresSecondFactor)` |
+| `ReplaceMembershipsAsync(snapshots)`, `ReplaceUserGrantsAsync(snapshots)` | the same of several persons at once, a few hundred at a time: a `MembershipSnapshot(Subject, Compartments)`, a `UserGrantSnapshot(Subject, Compartment, Grants)` each |
 | `ReplaceAdminGrantsAsync(subject, grants)` | the rights the person holds in the shared space |
 | `ReplaceClientGrantsAsync(clientId, space, permissions)` | the permissions the client holds in the space |
 | `RemoveCompartmentAsync(compartment)` | the compartment is terminated: every membership and right in it is gone |
@@ -217,7 +218,10 @@ Snapshots, never deltas. `IAccessProjection` is what a registry calls, in proces
 
 Each replacement is one transaction, and each publishes an event through the `IEventPublisher` of Primitives —
 `GrantsChangedEvent`, `MembershipsChangedEvent`, `CompartmentRemovedEvent`, `SubjectRemovedEvent` — so that the
-caches of resource servers apart drop what changed. The module subscribes to nothing: the host connects its bus.
+caches of resource servers apart drop what changed. Several snapshots at once are one transaction, all or none, and publish
+`PersonsChangedEvent`, up to 200 persons each: a compartment of 10,000 members resumed would otherwise put thousands of
+events in the queue of a bus, which drops the oldest when it is full. The module subscribes to nothing: the host connects
+its bus, and declares the five events on it, to everyone.
 A `Permission` is well formed by construction, and the tables check the two grammars again; a permission given twice in a
 snapshot requires a second factor when either says so. `AccessGrant.Of(application, operation)` takes the requirement the
 module declares on its `Operation`.
@@ -257,7 +261,9 @@ depends on the question; a host whose private network is the boundary maps them 
 Under `MapAccessProjectionEndpoints`, what a registry in another process writes through, `grants.write` for the
 writes, `grants.read` for the reads: `PUT`/`GET access/memberships/{subject}`, `access/user-grants/{subject}/{compartment}`,
 `access/admin-grants/{subject}`, `access/client-grants/{subject}/{space}`; `DELETE access/compartments/{compartment}`,
-`access/subjects/persons/{subject}`, `access/subjects/clients/{subject}`. The rights of a person travel as
+`access/subjects/persons/{subject}`, `access/subjects/clients/{subject}`. `PUT access/memberships` takes several persons at once,
+`[{ "subject": …, "compartments": […] }]`, and `PUT access/user-grants`, `[{ "subject": …, "compartment": …, "grants": […] }]`:
+1,000 at most. The rights of a person travel as
 `[{ "application": "inventory", "operation": "items.read", "requiresSecondFactor": false }]`, those of a client as
 `[{ "application": "inventory", "operation": "items.read" }]`. `stellaegis:grants.write` writes the rights of every
 application: it is the registry's, and no one else's.

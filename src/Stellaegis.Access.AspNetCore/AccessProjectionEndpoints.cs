@@ -25,6 +25,17 @@ public sealed record ProjectedPermission(string Application, string Operation)
     public static ProjectedPermission Of(Permission permission) => new(Guard.NotNull(permission).Application, permission.Operation);
 }
 
+/// <summary>The compartments a person is admitted in, among several persons projected at once.</summary>
+/// <param name="Subject">The person.</param>
+/// <param name="Compartments">The compartments, all of them; empty when they are admitted in none.</param>
+public sealed record ProjectedMemberships(string Subject, string[] Compartments);
+
+/// <summary>The rights of a person in a compartment, among several persons projected at once.</summary>
+/// <param name="Subject">The person.</param>
+/// <param name="Compartment">The compartment.</param>
+/// <param name="Grants">The rights, all of them; empty when they hold none there.</param>
+public sealed record ProjectedUserGrants(string Subject, string Compartment, ProjectedGrant[] Grants);
+
 /// <summary>
 /// Maps the projection routes of Access, what a registry in another process writes through: snapshots, never
 /// deltas. Each write goes through <see cref="IAccessProjection"/>, so that the event of the module is published
@@ -36,6 +47,9 @@ public sealed record ProjectedPermission(string Application, string Operation)
 ///   <item><c>PUT access/memberships/{subject}</c> — the compartments the person is admitted in, as an array; empty removes them all</item>
 ///   <item><c>PUT access/user-grants/{subject}/{compartment}</c> — the rights the person holds in the compartment, as an
 ///   array of <c>{ "application": "invoicing", "operation": "items.read", "requiresSecondFactor": false }</c></item>
+///   <item><c>PUT access/memberships</c>, <c>PUT access/user-grants</c> — the same of several persons at once,
+///   <see cref="MaxSnapshots"/> at most: an array of <c>{ "subject": …, "compartments": […] }</c>, of
+///   <c>{ "subject": …, "compartment": …, "grants": […] }</c></item>
 ///   <item><c>PUT access/admin-grants/{subject}</c> — the rights the person holds in the shared space, in the same form</item>
 ///   <item><c>PUT access/client-grants/{subject}/{space}</c> — the rights the client holds in the space, <c>_shared</c> or a compartment,
 ///   as an array of <c>{ "application": "invoicing", "operation": "items.read" }</c></item>
@@ -48,6 +62,9 @@ public sealed record ProjectedPermission(string Application, string Operation)
 /// </remarks>
 public static class AccessProjectionEndpoints
 {
+    /// <summary>The most snapshots a route takes at once.</summary>
+    public const int MaxSnapshots = 1000;
+
     /// <summary>Maps the projection routes under <c>access</c>, relative to <paramref name="endpoints"/>.</summary>
     /// <returns>The group holding the routes, for the host's authorization and further conventions.</returns>
     public static RouteGroupBuilder MapAccessProjectionEndpoints(this IEndpointRouteBuilder endpoints)
@@ -62,14 +79,53 @@ public static class AccessProjectionEndpoints
             {
                 if (!IsSubject(subject) || compartments is null)
                     return Invalid("A membership snapshot names a person and an array of compartments.");
-                var parsed = new List<Compartment>(compartments.Length);
-                foreach (var value in compartments)
-                {
-                    if (!Compartment.TryParse(value, out var compartment))
-                        return Invalid($"'{value}' is not a compartment.");
-                    parsed.Add(compartment);
-                }
+                if (Compartments(compartments, out var faulty) is not { } parsed)
+                    return Invalid($"'{faulty}' is not a compartment.");
                 await projection.ReplaceMembershipsAsync(subject, parsed, ct);
+                return Results.NoContent();
+            })
+            .WithMetadata(AccessOperations.GrantsWrite)
+            .Produces(StatusCodes.Status204NoContent)
+            .ProducesProblem(StatusCodes.Status400BadRequest);
+
+        group.MapPut("/memberships", async (ProjectedMemberships[] snapshots, IAccessProjection projection, CancellationToken ct) =>
+            {
+                if (snapshots is null || snapshots.Length > MaxSnapshots)
+                    return Invalid($"Several memberships are an array of {MaxSnapshots} snapshots at most.");
+                var parsed = new List<MembershipSnapshot>(snapshots.Length);
+                foreach (var snapshot in snapshots)
+                {
+                    if (!IsSubject(snapshot?.Subject) || snapshot!.Compartments is null)
+                        return Invalid("A membership snapshot names a person and an array of compartments.");
+                    if (Compartments(snapshot.Compartments, out var faulty) is not { } compartments)
+                        return Invalid($"'{faulty}' is not a compartment.");
+                    parsed.Add(new MembershipSnapshot(snapshot.Subject, compartments));
+                }
+                if (parsed.DistinctBy(snapshot => snapshot.Subject, StringComparer.Ordinal).Count() != parsed.Count)
+                    return Invalid("A person comes once among several memberships.");
+                await projection.ReplaceMembershipsAsync(parsed, ct);
+                return Results.NoContent();
+            })
+            .WithMetadata(AccessOperations.GrantsWrite)
+            .Produces(StatusCodes.Status204NoContent)
+            .ProducesProblem(StatusCodes.Status400BadRequest);
+
+        group.MapPut("/user-grants", async (ProjectedUserGrants[] snapshots, IAccessProjection projection, CancellationToken ct) =>
+            {
+                if (snapshots is null || snapshots.Length > MaxSnapshots)
+                    return Invalid($"Several grants are an array of {MaxSnapshots} snapshots at most.");
+                var parsed = new List<UserGrantSnapshot>(snapshots.Length);
+                foreach (var snapshot in snapshots)
+                {
+                    if (!IsSubject(snapshot?.Subject) || !Compartment.TryParse(snapshot!.Compartment, out var compartment))
+                        return Invalid("A grant snapshot names a person and a compartment.");
+                    if (Grants(snapshot.Grants) is not { } rights)
+                        return Invalid($"A grant snapshot of a person is an array of rights, each an application and an operation — {Permission.Rule} — and whether it requires a second factor.");
+                    parsed.Add(new UserGrantSnapshot(snapshot.Subject, compartment, rights));
+                }
+                if (parsed.DistinctBy(snapshot => (snapshot.Subject, snapshot.Compartment)).Count() != parsed.Count)
+                    return Invalid("A person comes once per compartment among several grants.");
+                await projection.ReplaceUserGrantsAsync(parsed, ct);
                 return Results.NoContent();
             })
             .WithMetadata(AccessOperations.GrantsWrite)
@@ -182,6 +238,22 @@ public static class AccessProjectionEndpoints
     private static IResult Invalid(string message) => Result.Failure(Error.Validation("Projection.Invalid", message)).ToHttpResult();
 
     private static bool IsSubject(string? subject) => Actor.TryParse(subject, out _);
+
+    private static List<Compartment>? Compartments(string[] values, out string? faulty)
+    {
+        faulty = null;
+        var compartments = new List<Compartment>(values.Length);
+        foreach (var value in values)
+        {
+            if (!Compartment.TryParse(value, out var compartment))
+            {
+                faulty = value;
+                return null;
+            }
+            compartments.Add(compartment);
+        }
+        return compartments;
+    }
 
     // One faulty right refuses the snapshot: a snapshot is whole, or it is not one.
     private static List<Permission>? Permissions(ProjectedPermission[]? rights)

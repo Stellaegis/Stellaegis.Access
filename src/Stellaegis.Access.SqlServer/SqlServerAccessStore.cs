@@ -93,6 +93,14 @@ internal sealed class SqlServerAccessStore
         await uow.CommitAsync(cancellationToken).ConfigureAwait(false);
     }
 
+    async Task IMembershipStore.ReplaceAsync(IReadOnlyCollection<MembershipSnapshot> snapshots, CancellationToken cancellationToken)
+    {
+        Guard.NotNull(snapshots);
+        await using var uow = await _units.OpenAndBeginAsync(cancellationToken).ConfigureAwait(false);
+        await uow.Repo<MembershipRepository>().ReplaceAsync(snapshots, cancellationToken).ConfigureAwait(false);
+        await uow.CommitAsync(cancellationToken).ConfigureAwait(false);
+    }
+
     async Task IMembershipStore.RemoveCompartmentAsync(Compartment compartment, CancellationToken cancellationToken)
     {
         Guard.NotNull(compartment);
@@ -138,6 +146,14 @@ internal sealed class SqlServerAccessStore
         {
             await rows.InsertAsync(subject, compartment.Value, AccessGrant.Merge(grants), cancellationToken).ConfigureAwait(false);
         }
+        await uow.CommitAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    async Task IUserGrantStore.ReplaceAsync(IReadOnlyCollection<UserGrantSnapshot> snapshots, CancellationToken cancellationToken)
+    {
+        Guard.NotNull(snapshots);
+        await using var uow = await _units.OpenAndBeginAsync(cancellationToken).ConfigureAwait(false);
+        await uow.Repo<UserGrantRepository>().ReplaceAsync(snapshots, cancellationToken).ConfigureAwait(false);
         await uow.CommitAsync(cancellationToken).ConfigureAwait(false);
     }
 

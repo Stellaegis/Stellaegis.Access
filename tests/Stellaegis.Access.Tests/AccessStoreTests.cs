@@ -107,6 +107,62 @@ public abstract class AccessStoreTests(IAccessDatabaseFixture database) : IAsync
     }
 
     [Fact]
+    public async Task Several_persons_are_projected_at_once_and_each_snapshot_replaces()
+    {
+        var memberships = Services.GetRequiredService<IMembershipStore>();
+        var grants = Services.GetRequiredService<IUserGrantStore>();
+        var persons = Enumerable.Range(0, 450).Select(number => $"person{number:D4}").ToList();
+        await Projection.ReplaceMembershipsAsync(Jane, [Acme], Ct);
+        await Projection.ReplaceUserGrantsAsync(Jane, Acme, [new(ItemsRead.Here())], Ct);
+        Events.Events.Clear();
+
+        await Projection.ReplaceMembershipsAsync([.. persons.Select(person => new MembershipSnapshot(person, [Acme, Globex]))], Ct);
+        await Projection.ReplaceUserGrantsAsync(
+            [.. persons.Select((person, index) => new UserGrantSnapshot(person, Acme, index % 2 == 0 ? [new(ItemsRead.Here())] : [new(ItemsRead.Here()), new(ItemsWrite.Here())])), new UserGrantSnapshot(persons[0], Globex, [new(ItemsWrite.Here())])], Ct);
+
+        Assert.Equal([Acme, Globex], await memberships.ListAsync(persons[449], Ct));
+        Assert.Equal([new AccessGrant(ItemsRead.Here())], await grants.ListAsync(persons[0], Acme, Ct));
+        Assert.Equal([new AccessGrant(ItemsWrite.Here())], await grants.ListAsync(persons[0], Globex, Ct));
+        Assert.Equal([new AccessGrant(ItemsRead.Here()), new AccessGrant(ItemsWrite.Here())], await grants.ListAsync(persons[449], Acme, Ct));
+
+        // Every person is told, a bounded number to an event.
+        var told = Events.Events.ToArray().Select(Assert.IsType<PersonsChangedEvent>).ToList();
+        Assert.All(told, changed => Assert.InRange(changed.Subjects.Count, 1, PersonsChangedEvent.MaxSubjects));
+        Assert.Equal(6, told.Count);
+        Assert.Equal(persons, told.Take(3).SelectMany(changed => changed.Subjects));
+        Assert.Equal(persons, told.Skip(3).SelectMany(changed => changed.Subjects));
+
+        // What a snapshot no longer says is gone, a requirement follows, an empty one empties; the others keep theirs.
+        await Projection.ReplaceMembershipsAsync([new MembershipSnapshot(persons[0], []), new MembershipSnapshot(persons[1], [Globex])], Ct);
+        await Projection.ReplaceUserGrantsAsync(
+            [new UserGrantSnapshot(persons[0], Acme, []), new UserGrantSnapshot(persons[1], Acme, [new(ItemsRead.Here()), new(ItemsRead.Here(), RequiresSecondFactor: true)])], Ct);
+        Assert.Empty(await memberships.ListAsync(persons[0], Ct));
+        Assert.Equal([Globex], await memberships.ListAsync(persons[1], Ct));
+        Assert.Equal([Acme, Globex], await memberships.ListAsync(persons[2], Ct));
+        Assert.Empty(await grants.ListAsync(persons[0], Acme, Ct));
+        Assert.Equal([new AccessGrant(ItemsWrite.Here())], await grants.ListAsync(persons[0], Globex, Ct));
+        Assert.Equal([new AccessGrant(ItemsRead.Here(), RequiresSecondFactor: true)], await grants.ListAsync(persons[1], Acme, Ct));
+        Assert.Equal([Acme], await memberships.ListAsync(Jane, Ct));
+        Assert.True((await Decision.DecideAsync(JaneActor, Acme, ItemsRead.Here(), secondFactor: false, Ct)).IsSuccess);
+    }
+
+    [Fact]
+    public async Task Several_snapshots_are_written_all_or_none()
+    {
+        var tooLong = new string('x', 200);
+        await Projection.ReplaceMembershipsAsync("person0001", [Acme], Ct);
+        await Projection.ReplaceUserGrantsAsync("person0001", Acme, [new(ItemsRead.Here())], Ct);
+        Events.Events.Clear();
+
+        await Assert.ThrowsAnyAsync<DbException>(() => Projection.ReplaceMembershipsAsync([new MembershipSnapshot("person0001", [Globex]), new MembershipSnapshot(tooLong, [Acme])], Ct));
+        await Assert.ThrowsAnyAsync<DbException>(() => Projection.ReplaceUserGrantsAsync([new UserGrantSnapshot("person0001", Acme, []), new UserGrantSnapshot(tooLong, Acme, [new(ItemsRead.Here())])], Ct));
+
+        Assert.Equal([Acme], await Services.GetRequiredService<IMembershipStore>().ListAsync("person0001", Ct));
+        Assert.Single(await Services.GetRequiredService<IUserGrantStore>().ListAsync("person0001", Acme, Ct));
+        Assert.Empty(Events.Events);
+    }
+
+    [Fact]
     public async Task A_person_in_a_compartment_needs_a_membership_then_the_right()
     {
         AssertRefused(await Decision.DecideAsync(JaneActor, Acme, ItemsRead.Here(), secondFactor: false, Ct), AccessErrors.NotMemberCode);

@@ -1,4 +1,5 @@
 using System.Data;
+using System.Text.Json;
 using Microsoft.Data.SqlClient;
 using Stellaegis.Primitives;
 
@@ -54,6 +55,29 @@ internal sealed class MembershipRepository(SqlConnection connection, Func<SqlTra
             compartment.Value = value;
             await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         }
+    }
+
+    /// <summary>Replaces the memberships of several persons: what changed only is written, so that a snapshot already there writes nothing.</summary>
+    public async Task ReplaceAsync(IReadOnlyCollection<MembershipSnapshot> snapshots, CancellationToken cancellationToken)
+    {
+        // A value longer than its column fails the insertion into the temporary table, as it would into the table.
+        await using var command = new SqlCommand(
+            """
+            create table #persons (subject nvarchar(128) collate Latin1_General_100_BIN2 not null primary key);
+            create table #rows (subject nvarchar(128) collate Latin1_General_100_BIN2 not null, compartment nvarchar(63) collate Latin1_General_100_BIN2 not null, primary key (subject, compartment));
+            insert into #persons (subject) select value from openjson(@persons);
+            insert into #rows (subject, compartment) select distinct s, c from openjson(@rows) with (s nvarchar(4000) '$[0]', c nvarchar(4000) '$[1]');
+            delete m from authz.memberships as m join #persons as p on p.subject = m.subject
+            where not exists (select 1 from #rows as r where r.subject = m.subject and r.compartment = m.compartment);
+            insert into authz.memberships (subject, compartment)
+            select r.subject, r.compartment from #rows as r
+            where not exists (select 1 from authz.memberships as m where m.subject = r.subject and m.compartment = r.compartment);
+            """,
+            connection, transaction());
+        command.Parameters.Add("@persons", SqlDbType.NVarChar, -1).Value = JsonSerializer.Serialize(snapshots.Select(snapshot => snapshot.Subject));
+        command.Parameters.Add("@rows", SqlDbType.NVarChar, -1).Value = JsonSerializer.Serialize(
+            snapshots.SelectMany(snapshot => snapshot.Compartments.Select(compartment => new[] { snapshot.Subject, compartment.Value })));
+        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
     public async Task DeleteBySubjectAsync(string subject, CancellationToken cancellationToken)
@@ -125,6 +149,34 @@ internal sealed class UserGrantRepository(SqlConnection connection, Func<SqlTran
         await using var command = new SqlCommand("delete from authz.user_grants where subject = @subject and compartment = @compartment", connection, transaction());
         command.Parameters.Add("@subject", SqlDbType.NVarChar, Sizes.Text).Value = subject;
         command.Parameters.Add("@compartment", SqlDbType.NVarChar, Sizes.Text).Value = compartment;
+        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Replaces the rights of several persons: what changed only is written, so that a snapshot already there writes nothing.</summary>
+    public async Task ReplaceAsync(IReadOnlyCollection<UserGrantSnapshot> snapshots, CancellationToken cancellationToken)
+    {
+        await using var command = new SqlCommand(
+            """
+            create table #persons (subject nvarchar(128) collate Latin1_General_100_BIN2 not null, compartment nvarchar(63) collate Latin1_General_100_BIN2 not null, grants int not null, primary key (subject, compartment));
+            create table #grants (grants int not null, application nvarchar(63) collate Latin1_General_100_BIN2 not null, operation nvarchar(127) collate Latin1_General_100_BIN2 not null, requires bit not null, primary key (grants, application, operation));
+            insert into #persons (subject, compartment, grants) select s, c, g from openjson(@persons) with (s nvarchar(4000) '$[0]', c nvarchar(4000) '$[1]', g int '$[2]');
+            insert into #grants (grants, application, operation, requires) select g, a, o, r from openjson(@grants) with (g int '$[0]', a nvarchar(4000) '$[1]', o nvarchar(4000) '$[2]', r bit '$[3]');
+            delete u from authz.user_grants as u join #persons as p on p.subject = u.subject and p.compartment = u.compartment
+            where not exists (select 1 from #grants as g where g.grants = p.grants and g.application = u.application and g.operation = u.operation);
+            update u set requires_second_factor = g.requires
+            from authz.user_grants as u join #persons as p on p.subject = u.subject and p.compartment = u.compartment
+            join #grants as g on g.grants = p.grants and g.application = u.application and g.operation = u.operation
+            where u.requires_second_factor <> g.requires;
+            insert into authz.user_grants (subject, compartment, application, operation, requires_second_factor)
+            select p.subject, p.compartment, g.application, g.operation, g.requires
+            from #persons as p join #grants as g on g.grants = p.grants
+            where not exists (select 1 from authz.user_grants as u where u.subject = p.subject and u.compartment = p.compartment and u.application = g.application and u.operation = g.operation);
+            """,
+            connection, transaction());
+        var (persons, grants) = GrantSets.Of(snapshots);
+        command.Parameters.Add("@persons", SqlDbType.NVarChar, -1).Value = JsonSerializer.Serialize(persons.Select(person => new object[] { person.Subject, person.Compartment, person.Set }));
+        command.Parameters.Add("@grants", SqlDbType.NVarChar, -1).Value = JsonSerializer.Serialize(
+            grants.Select(grant => new object[] { grant.Set, grant.Grant.Permission.Application, grant.Grant.Permission.Operation, grant.Grant.RequiresSecondFactor }));
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
@@ -303,4 +355,30 @@ internal static class PermissionColumns
         => Permission.TryOf(application, operation, out var permission)
             ? permission
             : throw new InvalidOperationException($"authz holds a right on '{operation}' in '{application}', which names no permission: {Permission.Rule}.");
+}
+
+/// <summary>
+/// Several snapshots of rights as one statement takes them: the persons, each with the number of their set of rights, and
+/// the sets, each once. A role changed or a compartment resumed gives thousands of persons a handful of different sets.
+/// </summary>
+internal sealed record GrantSets(IReadOnlyList<(string Subject, string Compartment, int Set)> Persons, IReadOnlyList<(int Set, AccessGrant Grant)> Grants)
+{
+    public static GrantSets Of(IReadOnlyCollection<UserGrantSnapshot> snapshots)
+    {
+        var numbers = new Dictionary<string, int>(StringComparer.Ordinal);
+        var persons = new List<(string, string, int)>(snapshots.Count);
+        var grants = new List<(int, AccessGrant)>();
+        foreach (var snapshot in snapshots)
+        {
+            var set = AccessGrant.Merge(snapshot.Grants);
+            var key = string.Join('\n', set.Select(grant => $"{grant.Permission} {grant.RequiresSecondFactor}").Order(StringComparer.Ordinal));
+            if (!numbers.TryGetValue(key, out var number))
+            {
+                numbers.Add(key, number = numbers.Count);
+                grants.AddRange(set.Select(grant => (number, grant)));
+            }
+            persons.Add((snapshot.Subject, snapshot.Compartment.Value, number));
+        }
+        return new GrantSets(persons, grants);
+    }
 }

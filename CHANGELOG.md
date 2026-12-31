@@ -5,6 +5,24 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+Several persons in one write. A change of a registry that touches thousands of persons — a compartment that resumes, a
+role that changes — wrote them one by one, two transactions and two events each.
+
+### Added
+
+- **The projection takes several snapshots at once**: `IAccessProjection.ReplaceMembershipsAsync(MembershipSnapshot[])` and
+  `ReplaceUserGrantsAsync(UserGrantSnapshot[])`, one transaction each, all or none. Only what changed is written. The
+  stores take them too, `IMembershipStore` and `IUserGrantStore`; an implementation of the host's own keeps compiling, and
+  writes them one by one.
+- **`PersonsChangedEvent`**, what those two publish: up to 200 persons to an event, instead of an event a person. The cache
+  of `Stellaegis.Access.Client` drops what it holds for each. A host that calls them declares the event on its bus, to
+  everyone, as it does the four others; a resource server apart updates `Stellaegis.Access.Client` and declares it too
+  **before** the registry's host uses them, or it keeps a withdrawn right until its cache expires.
+- **The routes** `PUT access/memberships` and `PUT access/user-grants`, for a registry in another process: 1,000 snapshots at
+  most.
+
 ## [7.0.0] — 2026-12-30
 
 A right belongs to an application. Several applications may share one Access and mount the same module: `documents.read`

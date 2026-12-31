@@ -21,6 +21,29 @@ public interface IAccessProjection
     Task ReplaceUserGrantsAsync(string subject, Compartment compartment, IReadOnlyCollection<AccessGrant> grants, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Replaces the memberships of several persons at once, in one transaction: what a registry calls when a change
+    /// touches many — a compartment that resumes —, a few hundred at a time. Each person comes once. A
+    /// <see cref="PersonsChangedEvent"/> says it, instead of an event a person: a host whose bus declares its events
+    /// declares that one. An implementation of the host's own replaces them one by one unless it says otherwise.
+    /// </summary>
+    async Task ReplaceMembershipsAsync(IReadOnlyCollection<MembershipSnapshot> snapshots, CancellationToken cancellationToken = default)
+    {
+        foreach (var snapshot in Guard.NotNull(snapshots))
+            await ReplaceMembershipsAsync(snapshot.Subject, snapshot.Compartments, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Replaces the rights of several persons, each in a compartment, at once: as
+    /// <see cref="ReplaceMembershipsAsync(IReadOnlyCollection{MembershipSnapshot}, CancellationToken)"/>, for a role that
+    /// changed or a compartment that resumes. Each person comes once per compartment.
+    /// </summary>
+    async Task ReplaceUserGrantsAsync(IReadOnlyCollection<UserGrantSnapshot> snapshots, CancellationToken cancellationToken = default)
+    {
+        foreach (var snapshot in Guard.NotNull(snapshots))
+            await ReplaceUserGrantsAsync(snapshot.Subject, snapshot.Compartment, snapshot.Grants, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
     /// Replaces the rights of a person in the shared space — what makes them an operator of the platform —, each with
     /// whether it requires a second factor; empty removes them all.
     /// </summary>
@@ -38,6 +61,17 @@ public interface IAccessProjection
     /// <summary>Removes every membership and every right of the subject, in every space, once it is gone.</summary>
     Task RemoveSubjectAsync(AccessSubject subject, CancellationToken cancellationToken = default);
 }
+
+/// <summary>The compartments a person is admitted in, all of them: a snapshot among several written at once.</summary>
+/// <param name="Subject">The person, by the <c>sub</c> of their account.</param>
+/// <param name="Compartments">The compartments; empty when they are admitted in none.</param>
+public sealed record MembershipSnapshot(string Subject, IReadOnlyCollection<Compartment> Compartments);
+
+/// <summary>The rights of a person in a compartment, all of them: a snapshot among several written at once.</summary>
+/// <param name="Subject">The person, by the <c>sub</c> of their account.</param>
+/// <param name="Compartment">The compartment.</param>
+/// <param name="Grants">The rights; empty when they hold none there.</param>
+public sealed record UserGrantSnapshot(string Subject, Compartment Compartment, IReadOnlyCollection<AccessGrant> Grants);
 
 /// <summary>The projection on the four stores, publishing an event after each write.</summary>
 internal sealed class AccessProjection(
@@ -62,6 +96,45 @@ internal sealed class AccessProjection(
         Guard.NotNull(compartment);
         await userGrants.ReplaceAsync(subject, compartment, AccessGrant.Merge(grants), cancellationToken).ConfigureAwait(false);
         await publisher.PublishAsync(new GrantsChangedEvent { OccurredAt = time.GetUtcNow(), Subject = AccessSubject.Person(subject), Compartment = compartment }, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task ReplaceMembershipsAsync(IReadOnlyCollection<MembershipSnapshot> snapshots, CancellationToken cancellationToken = default)
+    {
+        Guard.NotNull(snapshots);
+        foreach (var snapshot in snapshots)
+        {
+            Guard.NotWhiteSpace(snapshot.Subject);
+            Guard.NotNull(snapshot.Compartments);
+        }
+        if (snapshots.DistinctBy(snapshot => snapshot.Subject, StringComparer.Ordinal).Count() != snapshots.Count)
+            throw new ArgumentException("A person comes once among the snapshots of memberships.", nameof(snapshots));
+        if (snapshots.Count == 0)
+            return;
+        await memberships.ReplaceAsync(snapshots, cancellationToken).ConfigureAwait(false);
+        await PublishAsync(snapshots.Select(snapshot => snapshot.Subject), cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task ReplaceUserGrantsAsync(IReadOnlyCollection<UserGrantSnapshot> snapshots, CancellationToken cancellationToken = default)
+    {
+        Guard.NotNull(snapshots);
+        foreach (var snapshot in snapshots)
+        {
+            Guard.NotWhiteSpace(snapshot.Subject);
+            Guard.NotNull(snapshot.Compartment);
+        }
+        if (snapshots.DistinctBy(snapshot => (snapshot.Subject, snapshot.Compartment)).Count() != snapshots.Count)
+            throw new ArgumentException("A person comes once per compartment among the snapshots of rights.", nameof(snapshots));
+        if (snapshots.Count == 0)
+            return;
+        await userGrants.ReplaceAsync([.. snapshots.Select(snapshot => snapshot with { Grants = AccessGrant.Merge(snapshot.Grants) })], cancellationToken).ConfigureAwait(false);
+        await PublishAsync(snapshots.Select(snapshot => snapshot.Subject), cancellationToken).ConfigureAwait(false);
+    }
+
+    // An event names a bounded number of persons: a transport bounds the size of a message.
+    private async Task PublishAsync(IEnumerable<string> subjects, CancellationToken cancellationToken)
+    {
+        foreach (var some in subjects.Distinct(StringComparer.Ordinal).Chunk(PersonsChangedEvent.MaxSubjects))
+            await publisher.PublishAsync(new PersonsChangedEvent { OccurredAt = time.GetUtcNow(), Subjects = some }, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task ReplaceAdminGrantsAsync(string subject, IReadOnlyCollection<AccessGrant> grants, CancellationToken cancellationToken = default)

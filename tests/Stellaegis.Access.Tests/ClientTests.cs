@@ -123,6 +123,15 @@ public sealed class ClientTests
         await projection.ReplaceUserGrantsAsync(Jane, Acme, [new(ItemsRead.Here())], Ct);
         Assert.Equal(HttpStatusCode.OK, (await inventory.AsPerson(Jane).GetAsync("/api/orgs/acme/items", Ct)).StatusCode);
 
+        // Several persons changed at once: each loses what is kept of it, the others nothing.
+        cache.SetYes(AccessSubject.Person("john"), null, Acme, ItemsRead.Here(), secondFactor: false);
+        cache.SetYes(AccessSubject.Person("mary"), null, Acme, ItemsRead.Here(), secondFactor: false);
+        cache.Invalidate(new PersonsChangedEvent { OccurredAt = DateTimeOffset.UtcNow, Subjects = [Jane, "john"] });
+        Assert.False(cache.TryGetYes(AccessSubject.Person(Jane), null, Acme, ItemsRead.Here(), secondFactor: false));
+        Assert.False(cache.TryGetYes(AccessSubject.Person("john"), null, Acme, ItemsRead.Here(), secondFactor: false));
+        Assert.True(cache.TryGetYes(AccessSubject.Person("mary"), null, Acme, ItemsRead.Here(), secondFactor: false));
+        cache.SetYes(AccessSubject.Person(Jane), null, Acme, ItemsRead.Here(), secondFactor: false);
+
         // The compartment removed drops every decision in it; a via is a subject of the entry too.
         cache.SetYes(AccessSubject.Person(Jane), AccessSubject.Client(Desktop), Acme, ItemsRead.Here(), secondFactor: false);
         cache.Invalidate(new SubjectRemovedEvent { OccurredAt = DateTimeOffset.UtcNow, Subject = AccessSubject.Client(Desktop) });

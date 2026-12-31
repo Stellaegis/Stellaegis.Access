@@ -108,6 +108,26 @@ public sealed class ProjectionTests
     }
 
     [Fact]
+    public async Task Several_persons_projected_at_once_take_one_event_and_each_comes_once()
+    {
+        using var host = new TestHost();
+        await host.Projection.ReplaceMembershipsAsync([new(Jane, [Acme]), new("john", [Acme, Globex])], Ct);
+        await host.Projection.ReplaceUserGrantsAsync([new(Jane, Acme, [new(ItemsRead.Here())]), new("john", Acme, []), new("john", Globex, [new(ItemsRead.Here())])], Ct);
+        await host.Projection.ReplaceMembershipsAsync([], Ct);
+        await host.Projection.ReplaceUserGrantsAsync([], Ct);
+
+        Assert.Equal([Acme, Globex], await host.Services.GetRequiredService<IMembershipStore>().ListAsync("john", Ct));
+        Assert.True((await host.Decision.DecideAsync(JaneActor, Acme, ItemsRead.Here(), secondFactor: false, Ct)).IsSuccess);
+        var events = host.Events.Events.ToArray();
+        Assert.Equal(2, events.Length);
+        Assert.All(events, changed => Assert.Equal([Jane, "john"], Assert.IsType<PersonsChangedEvent>(changed).Subjects));
+
+        await Assert.ThrowsAsync<ArgumentException>(() => host.Projection.ReplaceMembershipsAsync([new(Jane, [Acme]), new(Jane, [Globex])], Ct));
+        await Assert.ThrowsAsync<ArgumentException>(() => host.Projection.ReplaceUserGrantsAsync([new(Jane, Acme, []), new(Jane, Acme, [new(ItemsRead.Here())])], Ct));
+        Assert.Equal(2, host.Events.Events.Count);
+    }
+
+    [Fact]
     public async Task A_right_is_kept_in_the_application_it_names()
     {
         using var host = new TestHost();

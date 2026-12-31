@@ -18,6 +18,16 @@ public interface IMembershipStore
     /// <summary>Replaces the memberships of the person by <paramref name="compartments"/>; empty removes them all.</summary>
     Task ReplaceAsync(string subject, IReadOnlyCollection<Compartment> compartments, CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Replaces the memberships of several persons, each once, in one transaction. By default one by one, each its own
+    /// write: an adapter writes them in one.
+    /// </summary>
+    async Task ReplaceAsync(IReadOnlyCollection<MembershipSnapshot> snapshots, CancellationToken cancellationToken = default)
+    {
+        foreach (var snapshot in Guard.NotNull(snapshots))
+            await ReplaceAsync(snapshot.Subject, snapshot.Compartments, cancellationToken).ConfigureAwait(false);
+    }
+
     /// <summary>Removes every membership of the compartment, once it is terminated.</summary>
     Task RemoveCompartmentAsync(Compartment compartment, CancellationToken cancellationToken = default);
 
@@ -39,6 +49,16 @@ public interface IUserGrantStore
 
     /// <summary>Replaces the rights of the person in the compartment by <paramref name="grants"/>, one per permission; empty removes them all.</summary>
     Task ReplaceAsync(string subject, Compartment compartment, IReadOnlyCollection<AccessGrant> grants, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Replaces the rights of several persons, each once per compartment, in one transaction. By default one by one, each
+    /// its own write: an adapter writes them in one.
+    /// </summary>
+    async Task ReplaceAsync(IReadOnlyCollection<UserGrantSnapshot> snapshots, CancellationToken cancellationToken = default)
+    {
+        foreach (var snapshot in Guard.NotNull(snapshots))
+            await ReplaceAsync(snapshot.Subject, snapshot.Compartment, snapshot.Grants, cancellationToken).ConfigureAwait(false);
+    }
 
     /// <summary>Removes every right granted in the compartment, once it is terminated.</summary>
     Task RemoveCompartmentAsync(Compartment compartment, CancellationToken cancellationToken = default);

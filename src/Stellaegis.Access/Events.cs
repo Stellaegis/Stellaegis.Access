@@ -28,6 +28,23 @@ public sealed record MembershipsChangedEvent : IEvent
     public required string Subject { get; init; }
 }
 
+/// <summary>
+/// Published when the memberships of several persons, or their rights, were replaced at once: one event for many, where
+/// thousands would overflow the queue of a bus, and a cache keep what it should have dropped. A resource server apart that
+/// caches decisions drops what it holds for each of them.
+/// </summary>
+public sealed record PersonsChangedEvent : IEvent
+{
+    /// <summary>The most persons an event names; more take several events.</summary>
+    public const int MaxSubjects = 200;
+
+    /// <inheritdoc/>
+    public required DateTimeOffset OccurredAt { get; init; }
+
+    /// <summary>The persons, by the <c>sub</c> of their accounts, each once.</summary>
+    public required IReadOnlyList<string> Subjects { get; init; }
+}
+
 /// <summary>Published when a compartment was removed: every membership and right granted in it is gone.</summary>
 public sealed record CompartmentRemovedEvent : IEvent
 {

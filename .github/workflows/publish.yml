@@ -13,48 +13,15 @@ on:
 
 permissions:
   contents: read
-  id-token: write   # required to request the OIDC token
 
 jobs:
-  publish:
+  # The tag and the packages must carry the same version.
+  version:
     runs-on: ubuntu-latest
-
-    # The store tests run against these containers; without them they would be skipped, and a skipped test fails the
-    # run. Throwaway containers: the SQL Server password guards nothing that outlives the job.
-    services:
-      postgres:
-        image: postgres:17
-        env:
-          POSTGRES_HOST_AUTH_METHOD: trust
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s --health-timeout 5s --health-retries 20
-      sqlserver:
-        image: mcr.microsoft.com/mssql/server:2025-latest
-        env:
-          ACCEPT_EULA: Y
-          MSSQL_SA_PASSWORD: Stellaegis-Tests-1
-        ports:
-          - 1433:1433
-        options: >-
-          --health-cmd "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P Stellaegis-Tests-1 -C -Q 'select 1'"
-          --health-interval 10s --health-timeout 5s --health-retries 30
-
-    env:
-      STELLAEGIS_TEST_POSTGRESQL: Host=localhost;Username=postgres;Database=postgres
-      STELLAEGIS_TEST_SQLSERVER: Server=localhost,1433;User Id=sa;Password=Stellaegis-Tests-1;TrustServerCertificate=true
 
     steps:
       - uses: actions/checkout@v7
 
-      - name: Setup .NET
-        uses: actions/setup-dotnet@v6
-        with:
-          dotnet-version: 10.0.x
-
-      # The tag and the packages must carry the same version.
       - name: Check the tag against the version
         run: |
           version=$(sed -n 's:.*<VersionPrefix>\(.*\)</VersionPrefix>.*:\1:p' Directory.Build.props)
@@ -63,16 +30,28 @@ jobs:
             exit 1
           fi
 
-      - name: Build
-        run: dotnet build Stellaegis.Access.slnx -c Release
+  # The dependencies and the tests run there, in a job that cannot obtain a key: only the next one may ask for the token.
+  build:
+    needs: version
+    uses: ./.github/workflows/build.yml
 
-      # Quality gate: the tests must pass before anything is pushed. A skipped test fails the run:
-      # a version never ships with a proof missing.
-      - name: Test
-        run: dotnet test --solution Stellaegis.Access.slnx -c Release --no-build --fail-skips on
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
 
-      - name: Pack
-        run: dotnet pack Stellaegis.Access.slnx -c Release --no-build
+    permissions:
+      id-token: write   # required to request the OIDC token
+
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: packages
+          path: packages
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
 
       - name: Log in to NuGet
         id: login
@@ -83,7 +62,7 @@ jobs:
       # Pushes every package, with its symbols. Already-published versions are skipped.
       - name: Push to NuGet
         run: >
-          dotnet nuget push "artifacts/packages/*.nupkg"
+          dotnet nuget push "packages/*.nupkg"
           --api-key "${{ steps.login.outputs.NUGET_API_KEY }}"
           --source https://api.nuget.org/v3/index.json
           --skip-duplicate

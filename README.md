@@ -322,7 +322,13 @@ cache invalidated.
 
 The database tests take the servers named by `STELLAEGIS_TEST_POSTGRESQL` and `STELLAEGIS_TEST_SQLSERVER`, and are
 skipped without them. On SQL Server they create their database and drop it, and run as a user without login, by
-`EXECUTE AS USER`. The publishing workflow runs them against two containers, and fails on any test skipped.
+`EXECUTE AS USER`. On GitHub, every commit on `main`, every pull request and every publication runs them against two
+containers, and fails on any test skipped.
+
+## Security
+
+Report a vulnerability in private, as [the security policy](https://github.com/Stellaegis/Stellaegis.Access/security/policy) says,
+and not in a public issue.
 
 ## License
 
